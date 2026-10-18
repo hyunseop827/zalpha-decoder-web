@@ -10,7 +10,11 @@ import { FakeAdapter, koOutput } from "./fixtures";
 const NOW = new Date("2026-10-18T03:00:00Z");
 
 function deps(adapter: FakeAdapter, human = true): DecodeDeps {
-  return { createAdapter: () => adapter, verifyTurnstile: async () => human, now: () => NOW };
+  return {
+    createAdapter: () => adapter,
+    verifyTurnstile: async () => ({ ok: human, reason: human ? "ok" : "missing" }),
+    now: () => NOW,
+  };
 }
 
 async function decode(body: unknown, d: DecodeDeps, headers: Record<string, string> = {}) {

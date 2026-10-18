@@ -93,8 +93,8 @@ export async function handleDecode(
     ctx.waitUntil(
       (async () => {
         const human = await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip);
-        if (human) await recordCount(cached.result);
-        log("count", { key: countKey, cache: "hit", counted: human });
+        if (human.ok) await recordCount(cached.result);
+        log("count", { key: countKey, cache: "hit", counted: human.ok, turnstile: human.reason });
       })().catch((err) => log("count_error", { key: countKey, message: String(err) })),
     );
     log("decode", { key: countKey, direction, cache: "hit", ms: Date.now() - started });
@@ -106,8 +106,9 @@ export async function handleDecode(
   }
 
   // 3. Turnstile + daily limit
-  if (!(await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip))) {
-    log("decode", { key: countKey, direction, cache: "miss", rejected: "turnstile" });
+  const human = await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip);
+  if (!human.ok) {
+    log("decode", { key: countKey, direction, cache: "miss", rejected: "turnstile", turnstile: human.reason });
     return error("turnstile_failed", "Turnstile verification failed", 403);
   }
   if (!env.IP_HASH_SECRET) throw new Error("IP_HASH_SECRET is not set");

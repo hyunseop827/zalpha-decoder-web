@@ -52,6 +52,7 @@ const ERRORS: Record<string, string> = {
   network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
 };
 const GENERIC_ERROR = "문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
+const TURNSTILE_HINT = "사람인지 확인이 필요해요. 아래 체크박스를 눌러 주세요.";
 
 // From the iOS app's empty-input messages.
 const EMPTY_MESSAGES = [
@@ -189,6 +190,11 @@ function loadTurnstile(): Promise<void> {
         callback: (token: string) => deliverToken(token),
         "expired-callback": () => (pendingToken = null),
         "error-callback": () => deliverToken(null),
+        // Managed mode sometimes wants a click; without a hint the page just looks stuck.
+        "before-interactive-callback": () => showMessage(TURNSTILE_HINT),
+        "after-interactive-callback": () => {
+          if (message.textContent === TURNSTILE_HINT) message.hidden = true;
+        },
       });
     })
     .catch(() => {
