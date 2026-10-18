@@ -9,5 +9,6 @@ node_modules/
 dist/
 .DS_Store
 worker-configuration.d.ts
-worker/samples/
+samples/
 .astro/
+.claude/worktrees/

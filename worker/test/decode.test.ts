@@ -1,10 +1,10 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type DecodeDeps, handleDecode } from "../src/handle-decode";
-import { inputKeys } from "../src/keys";
-import { ProviderError } from "../src/providers";
-import { POPULAR_KEY, rebuildPopular } from "../src/popular";
-import { normalizeInput } from "../src/text";
+import { type DecodeDeps, handleDecode } from "../handle-decode";
+import { inputKeys } from "../keys";
+import { ProviderError } from "../providers";
+import { POPULAR_KEY, rebuildPopular } from "../popular";
+import { normalizeInput } from "../text";
 import { FakeAdapter, koOutput } from "./fixtures";
 
 const NOW = new Date("2026-10-18T03:00:00Z");

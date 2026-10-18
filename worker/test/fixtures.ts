@@ -1,5 +1,5 @@
-import type { ModelAdapter, ModelReply } from "../src/providers/types";
-import type { ModelOutput } from "../src/schema";
+import type { ModelAdapter, ModelReply } from "../providers/types";
+import type { ModelOutput } from "../schema";
 
 export function koOutput(): ModelOutput {
   return {

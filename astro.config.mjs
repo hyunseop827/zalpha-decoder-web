@@ -3,7 +3,7 @@ import { loadEnv } from "vite";
 
 const env = loadEnv(process.env.NODE_ENV === "development" ? "development" : "production", process.cwd(), "");
 
-// Static output served by the API Worker (Workers Static Assets, see ../worker/wrangler.jsonc).
+// Static output served by the API Worker (Workers Static Assets, see wrangler.jsonc).
 export default defineConfig({
   // Set SITE_URL once the domain is decided; enables the canonical URL and og:url.
   site: env.SITE_URL || undefined,
@@ -26,8 +26,6 @@ export default defineConfig({
     server: {
       // `astro dev` talks to `wrangler dev` for the API.
       proxy: { "/api": "http://localhost:8787" },
-      // src/scripts/app.ts shares direction detection with ../worker/src/text.ts.
-      fs: { allow: [".."] },
     },
   },
 });

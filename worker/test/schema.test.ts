@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildUserMessage } from "../src/decode";
-import { MODEL_OUTPUT_JSON_SCHEMA, extractJsonObject, parseModelOutput } from "../src/schema";
+import { buildUserMessage } from "../decode";
+import { MODEL_OUTPUT_JSON_SCHEMA, extractJsonObject, parseModelOutput } from "../schema";
 import { koOutput } from "./fixtures";
 
 describe("parseModelOutput", () => {

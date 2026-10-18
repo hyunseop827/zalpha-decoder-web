@@ -1,15 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "zalpha-decoder-api",
-  "main": "src/index.ts",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
-  // The Astro site (web/dist) is served as static assets; only /api/* runs this Worker.
-  // Static requests are free and don't count as Worker invocations. Build web first.
+  // The Astro site (dist/) is served as static assets; only /api/* runs this Worker.
+  // Static requests are free and don't count as Worker invocations. Run `astro build` first.
   "assets": {
-    "directory": "../web/dist",
+    "directory": "./dist",
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/*"]
   },

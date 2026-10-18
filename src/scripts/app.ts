@@ -1,5 +1,5 @@
 // Same detection rule the API uses for direction "auto".
-import { type Direction, detectDirection } from "../../../worker/src/text";
+import { type Direction, detectDirection } from "../../worker/text";
 
 type Style = "formal" | "casual" | "meme";
 

@@ -1,9 +1,31 @@
 {
   "name": "zalpha-decoder",
   "private": true,
-  "description": "Install and check scripts, run locally and by Cloudflare Workers Builds before each deploy.",
+  "type": "module",
   "scripts": {
-    "setup": "npm ci --prefix worker && npm ci --prefix web",
-    "check": "npm run typecheck --prefix worker && npm test --prefix worker && npm run build --prefix web"
+    "dev": "astro build && wrangler dev",
+    "dev:web": "astro dev",
+    "build": "astro check && astro build",
+    "types": "wrangler types worker/worker-configuration.d.ts --strict-vars=false --env-file .dev.vars.example",
+    "typecheck": "npm run types --silent && tsc -p worker",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && npm run build",
+    "deploy": "npm run check && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply zalpha-decoder --local",
+    "samples": "node scripts/run-samples.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.135.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.10",
+    "@cloudflare/vitest-plugin": "^1.4.4",
+    "@types/node": "^22.20.5",
+    "astro": "^7.4.0",
+    "pretendard": "^1.3.9",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.151.1"
   }
 }

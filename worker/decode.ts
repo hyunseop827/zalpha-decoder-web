@@ -1,4 +1,4 @@
-import SYSTEM_PROMPT from "../prompts/decode.md";
+import SYSTEM_PROMPT from "./prompts/decode.md";
 import { log } from "./log";
 import { type ModelAdapter, ProviderError } from "./providers";
 import type { ModelUsage } from "./providers/types";

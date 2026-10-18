@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectDirection, isMostlyLanguage, looksLikeContactInfo, normalizeInput } from "../src/text";
+import { detectDirection, isMostlyLanguage, looksLikeContactInfo, normalizeInput } from "../text";
 
 describe("normalizeInput", () => {
   it("merges case, punctuation, and apostrophe variants", () => {
