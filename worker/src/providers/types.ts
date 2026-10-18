@@ -1,0 +1,36 @@
+export type ProviderName = "workers-ai" | "anthropic";
+
+export interface ModelRequest {
+  system: string;
+  user: string;
+}
+
+export interface ModelUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  /** Anthropic only: system-prompt tokens served from the prompt cache. */
+  cache_read_input_tokens?: number;
+}
+
+export interface ModelReply {
+  /** Raw text, or an already-parsed object when the provider returns structured output. */
+  output: unknown;
+  usage: ModelUsage;
+}
+
+export interface ModelAdapter {
+  readonly provider: ProviderName;
+  readonly model: string;
+  generate(request: ModelRequest): Promise<ModelReply>;
+}
+
+/** `quota` = provider says the daily/free allocation is used up; retrying won't help. */
+export class ProviderError extends Error {
+  constructor(
+    message: string,
+    readonly kind: "quota" | "rate_limited" | "unavailable" | "bad_reply",
+  ) {
+    super(message);
+    this.name = "ProviderError";
+  }
+}

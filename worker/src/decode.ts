@@ -1,0 +1,95 @@
+import SYSTEM_PROMPT from "../prompts/decode.md";
+import { log } from "./log";
+import { type ModelAdapter, ProviderError } from "./providers";
+import type { ModelUsage } from "./providers/types";
+import { type ModelOutput, parseModelOutput } from "./schema";
+import type { Direction } from "./text";
+
+/** Bump when prompts/decode.md or the output schema changes; old cache entries are then ignored. */
+export const PROMPT_VERSION = "1";
+
+const LANGUAGE_LINE: Record<Direction, string> = {
+  "en-ko": "source: English → target: Korean. Write the renderings and every explanation in Korean (explanations end in ~다).",
+  "ko-en": "source: Korean → target: English. Write the renderings and every explanation in English.",
+};
+
+export function buildUserMessage(text: string, direction: Direction, previousIssues: string[] = []): string {
+  const lines = [`direction: ${direction}`, LANGUAGE_LINE[direction], `text: ${JSON.stringify(text)}`];
+  if (previousIssues.length) {
+    lines.push(
+      "",
+      "Your previous answer was rejected:",
+      ...previousIssues.map((i) => `- ${i}`),
+      "Fix these and return the complete JSON object again.",
+    );
+  }
+  return lines.join("\n");
+}
+
+export interface DecodeRun {
+  output: ModelOutput;
+  attempts: number;
+  usage: ModelUsage[];
+}
+
+export class DecodeFailedError extends Error {
+  constructor(
+    message: string,
+    readonly kind: ProviderError["kind"] | "invalid_output",
+  ) {
+    super(message);
+    this.name = "DecodeFailedError";
+  }
+}
+
+const MAX_ATTEMPTS = 2;
+
+/** One model call, plus one retry if the call fails or the reply fails validation. */
+export async function runDecode(
+  adapter: ModelAdapter,
+  text: string,
+  direction: Direction,
+  logFields: Record<string, unknown> = {},
+): Promise<DecodeRun> {
+  const usage: ModelUsage[] = [];
+  let issues: string[] = [];
+  let lastError: DecodeFailedError | undefined;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const started = Date.now();
+    try {
+      const reply = await adapter.generate({ system: SYSTEM_PROMPT, user: buildUserMessage(text, direction, issues) });
+      usage.push(reply.usage);
+      const parsed = parseModelOutput(reply.output, text, direction);
+      log("model_call", {
+        ...logFields,
+        provider: adapter.provider,
+        model: adapter.model,
+        attempt,
+        ms: Date.now() - started,
+        ok: parsed.ok,
+        issues: parsed.ok ? undefined : parsed.issues,
+        ...reply.usage,
+      });
+      if (parsed.ok) return { output: parsed.output, attempts: attempt, usage };
+      issues = parsed.issues;
+      lastError = new DecodeFailedError(parsed.issues.join("; "), "invalid_output");
+    } catch (err) {
+      const kind = err instanceof ProviderError ? err.kind : "unavailable";
+      const message = err instanceof Error ? err.message : String(err);
+      log("model_call", {
+        ...logFields,
+        provider: adapter.provider,
+        model: adapter.model,
+        attempt,
+        ms: Date.now() - started,
+        ok: false,
+        error: kind,
+        message: message.slice(0, 300),
+      });
+      lastError = new DecodeFailedError(message, kind);
+      if (kind === "quota") break;
+    }
+  }
+  throw lastError ?? new DecodeFailedError("no attempts made", "unavailable");
+}
