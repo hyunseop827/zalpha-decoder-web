@@ -8,6 +8,8 @@ export interface ModelRequest {
 export interface ModelUsage {
   input_tokens?: number;
   output_tokens?: number;
+  /** Workers AI only: neurons billed for this call (free allocation is 10,000/day). */
+  neurons?: number;
   /** Anthropic only: system-prompt tokens served from the prompt cache. */
   cache_read_input_tokens?: number;
 }
