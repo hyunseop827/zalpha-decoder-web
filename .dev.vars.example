@@ -11,6 +11,8 @@ IP_HASH_SECRET=local-dev-only
 # ANTHROPIC_API_KEY=
 
 # Local overrides
+# Empty = accept any Origin (wrangler.jsonc only allows the deployed site).
+ALLOWED_ORIGINS=
 DAILY_LIMIT=1000
 POPULAR_MIN_COUNT=1
 DEBUG_META=1

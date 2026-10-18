@@ -199,7 +199,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 | `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic 모델 |
 | `DAILY_LIMIT` | `30` | IP 해시당 하루 새 디코드 수 |
 | `POPULAR_MIN_COUNT` | `3` | 인기 목록에 오르는 최소 7일 합계 |
-| `ALLOWED_ORIGINS` | 빈 값 | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다 |
+| `ALLOWED_ORIGINS` | `https://zalpha-decoder-api.hs827.workers.dev` | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다. 로컬은 `.dev.vars`에서 빈 값으로 덮어써 끈다 |
 | `DEBUG_META` | `0` | `1`이면 응답에 provider·model·토큰·neurons를 넣는다 |
 | `TURNSTILE_SECRET_KEY` | 시크릿 | Turnstile 비밀 키 |
 | `IP_HASH_SECRET` | 시크릿 | IP 해시용 HMAC 키 |

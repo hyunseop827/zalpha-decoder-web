@@ -41,7 +41,7 @@
     "ANTHROPIC_MODEL": "claude-haiku-5-5",
     "DAILY_LIMIT": "30",
     "POPULAR_MIN_COUNT": "3",
-    "ALLOWED_ORIGINS": "",
+    "ALLOWED_ORIGINS": "https://zalpha-decoder-api.hs827.workers.dev",
     "DEBUG_META": "0"
   },
 
