@@ -9,12 +9,22 @@
 ## 구조
 
 ```
-web/           Astro 정적 사이트 → web/dist
-worker/        Cloudflare Worker: /api/*, 매시 Cron, web/dist 정적 서빙
-package.json   setup / check 스크립트 (로컬과 Workers Builds가 같이 씀)
+src/              사이트 화면 (Astro): 페이지, 디자인, 버튼 동작 → 빌드하면 dist/
+public/           아이콘, 보안 헤더(_headers) 같은 정적 파일
+worker/           서버 (Cloudflare Worker): /api/*, 매시 Cron
+  prompts/        AI 지시문 (decode.md)
+  providers/      모델 연결 (Workers AI, Anthropic)
+  test/           자동 테스트
+migrations/       D1 표를 만드는 SQL
+scripts/          샘플 실행 스크립트
+wrangler.jsonc    Cloudflare 설정 (Worker, KV, D1, Cron, 정적 파일)
+astro.config.mjs  사이트 빌드 설정
+package.json      설치 목록과 명령 (dev, check, deploy …)
 ```
 
-사이트와 API는 하나의 Worker(`zalpha-decoder-api`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `web/dist`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
+한 저장소, 한 `package.json`이다. 사이트(`src/`)와 서버(`worker/`)가 같은 설치를 쓰고, 방향 감지 코드(`worker/text.ts`)는 사이트에서도 그대로 가져다 쓴다.
+
+사이트와 API는 하나의 Worker(`zalpha-decoder-api`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `dist/`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
 
 ```
 POST /api/decode
@@ -93,12 +103,12 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 - 로그에는 입력 문장을 남기지 않는다. 입력은 키 해시로만 식별한다.
 - 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다.
 - 인기 목록에서 빠지는 입력: 모델이 `caution`을 단 입력, 이메일·URL·전화번호처럼 보이는 입력, 최근 7일 합계가 `POPULAR_MIN_COUNT`(기본 3)보다 적은 입력. 카운트는 Turnstile을 통과한 요청만 올라가서, 스크립트로 목록을 밀어 올리기 어렵다.
-- 정적 페이지는 엄격한 CSP를 쓴다(`web/public/_headers`). 인라인 스크립트와 스타일이 없어서 `'unsafe-inline'`이 필요 없다. 외부 출처는 Turnstile(`challenges.cloudflare.com`) 하나뿐이고, 입력창에 처음 포커스할 때 불러온다.
+- 정적 페이지는 엄격한 CSP를 쓴다(`public/_headers`). 인라인 스크립트와 스타일이 없어서 `'unsafe-inline'`이 필요 없다. 외부 출처는 Turnstile(`challenges.cloudflare.com`) 하나뿐이고, 입력창에 처음 포커스할 때 불러온다.
 
 ## 모델
 
 - 기본값: Workers AI `@cf/google/gemma-4-26b-a4b-it`. 이 작업에는 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
-- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식을 바꾸면 [`worker/src/decode.ts`](worker/src/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다.
+- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식을 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다.
 - 검증: zod 스키마에 더해, 세 표현과 `why`가 대상 언어로 쓰였는지 검사한다. 실패하면 문제점을 붙여 한 번 더 부른다. `terms`는 실패로 치지 않고 걸러낸다(중복, 원문에 없는 표현, 다른 언어로 쓴 설명).
 - Anthropic으로 바꾸기: `wrangler.jsonc`의 `MODEL_PROVIDER`를 `"anthropic"`으로 바꾸고 `npx wrangler secret put ANTHROPIC_API_KEY`. 모델은 `ANTHROPIC_MODEL`(기본 `claude-haiku-5-5`, 입력 $0.10 / 출력 $0.50 per MTok)이고, 시스템 프롬프트는 프롬프트 캐시를 쓴다. 호출당 비용은 약 $0.00015~0.0004로 **추정**한다(입력 약 2,000·출력 약 250토큰 기준. 낮은 쪽은 시스템 프롬프트가 캐시에서 읽힐 때다. 아직 실측하지 않음). 유료 API이므로 켜기 전에 비용을 확인한다.
 
@@ -129,7 +139,7 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 
 ## 샘플 결과 (20개)
 
-`npm run samples`(`worker/scripts/samples.json`)로 만든 표다. 모델은 `gemma-4-26b-a4b-it`, 프롬프트는 v3다. 밈 칸의 ≈는 `exact_match: false`(딱 맞는 밈이 없어 가장 가까운 유행 표현을 썼다는 뜻)를 나타낸다. 방향은 20개 모두 자동 감지가 맞혔다.
+`npm run samples`(`scripts/samples.json`)로 만든 표다. 모델은 `gemma-4-26b-a4b-it`, 프롬프트는 v3다. 밈 칸의 ≈는 `exact_match: false`(딱 맞는 밈이 없어 가장 가까운 유행 표현을 썼다는 뜻)를 나타낸다. 방향은 20개 모두 자동 감지가 맞혔다.
 
 <!-- samples:start -->
 | # | 입력 | 방향 | 격식 | 캐주얼 | 밈 | 표현 설명 |
@@ -163,31 +173,23 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 필요한 것: Node.js 22 이상, Cloudflare 계정. Workers AI는 `wrangler dev`에서도 원격으로 호출되므로 로그인이 필요하고 무료 할당을 쓴다.
 
 ```bash
-cd worker
 npm ci
 cp .dev.vars.example .dev.vars   # Turnstile 테스트 키, 로컬 제한 완화, DEBUG_META=1
 npx wrangler login
 npm run db:migrate:local
-
-cd ../web
-npm ci
-npm run build                    # web/dist — Worker가 이 폴더를 정적 파일로 낸다
-
-cd ../worker
-npm run dev                      # http://localhost:8787 (사이트 + API)
+npm run dev                      # 사이트를 빌드하고 http://localhost:8787 에서 사이트 + API 실행
 ```
 
-- 프론트엔드를 고치면서 바로 보려면, `wrangler dev`를 띄운 채로 `cd web && npm run dev`를 실행한다(http://localhost:4321, `/api`는 8787로 프록시). 단, 개발 서버에는 `_headers`(CSP)가 적용되지 않는다. CSP까지 확인하려면 `npm run build` 후 8787에서 본다.
+- 화면을 고치면서 바로 보려면, `npm run dev`를 띄운 채로 다른 터미널에서 `npm run dev:web`을 실행한다(http://localhost:4321, `/api`는 8787로 프록시). 이 개발 서버에는 `_headers`(CSP)가 적용되지 않는다. CSP까지 확인하려면 8787에서 본다.
 - 로컬에서는 Cloudflare가 공개한 Turnstile 테스트 키를 쓴다. 사이트 키는 `1x00000000000000000000AA`, 비밀 키는 `.dev.vars.example`에 있고, 둘 다 항상 통과한다.
 - Cron을 직접 실행: `curl http://localhost:8787/cdn-cgi/handler/scheduled`
-- 테스트·타입 검사·빌드를 배포 때와 똑같이 한 번에: 저장소 루트에서 `npm run setup && npm run check`
-
-- 샘플 실행: `cd worker && npm run samples`. 옵션은 `--per-lang 5`, `--lang en`, `--limit 3`, `--base <URL>`이고, 원본 응답은 `worker/samples/latest.json`에 저장된다(커밋하지 않음).
-- Lighthouse(모바일): `wrangler dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`
+- 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`.
+- 샘플 실행: `npm run samples`. 옵션은 `--per-lang 5`, `--lang en`, `--limit 3`, `--base <URL>`이고, 원본 응답은 `samples/latest.json`에 저장된다(커밋하지 않음).
+- Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`
 
 ### 환경 변수
 
-`worker/wrangler.jsonc`의 `vars`(로컬에서는 `.dev.vars`가 덮어씀)와 시크릿:
+`wrangler.jsonc`의 `vars`(로컬에서는 `.dev.vars`가 덮어씀)와 시크릿:
 
 | 이름 | 기본값 | 설명 |
 | --- | --- | --- |
@@ -203,7 +205,7 @@ npm run dev                      # http://localhost:8787 (사이트 + API)
 | `IP_HASH_SECRET` | 시크릿 | IP 해시용 HMAC 키 |
 | `ANTHROPIC_API_KEY` | 시크릿 | `anthropic`을 쓸 때만 |
 
-`web/.env`, 또는 Workers Builds의 Build variables(`.env.example` 참고. 둘 다 공개 값이고 빌드에 들어감):
+`.env`, 또는 Workers Builds의 Build variables(`.env.example` 참고. 둘 다 공개 값이고 빌드에 들어감):
 
 | 이름 | 설명 |
 | --- | --- |
@@ -214,13 +216,13 @@ npm run dev                      # http://localhost:8787 (사이트 + API)
 
 `main`에 push하면 Cloudflare Workers Builds가 검사하고 배포한다. 별도의 CI(GitHub Actions)는 두지 않는다.
 
-1. `npm run setup`: `worker/`, `web/`에서 `npm ci`
+1. 의존성 설치 (Workers Builds가 자동으로 `npm ci`)
 2. `npm run check`: Worker 타입 검사 → Worker 테스트 → `astro check` + 사이트 빌드
 3. 2번이 통과할 때만 `npx wrangler deploy`
 
 검사가 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
 
-push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run setup && npm run check`
+push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run check`
 
 ### Workers Builds 연결 (처음 한 번)
 
@@ -229,20 +231,20 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 | 항목 | 값 |
 | --- | --- |
 | Branch | `main` |
-| Root directory | `worker` |
-| Build command | `cd .. && npm run setup && npm run check` |
+| Root directory | 비워 둠 (저장소 맨 위) |
+| Build command | `npm run check` |
 | Deploy command | `npx wrangler deploy` |
 | Non-production branch builds | 끔 (`main`에서만 작업한다) |
-| Build variables | `NODE_VERSION` = `22`, `SKIP_DEPENDENCY_INSTALL` = `true`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL` |
+| Build variables | `NODE_VERSION` = `22`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL` |
 
-- `SKIP_DEPENDENCY_INSTALL`: Workers Builds의 자동 설치를 끈다. 설치는 빌드 명령의 `npm run setup`이 `worker/`와 `web/` 둘 다 한다.
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
 - `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다.
 - 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다.
+- 빌드가 `Cannot find native binding`으로 실패하면 다시 실행한다. npm이 플랫폼별 바이너리(선택 의존성) 다운로드에 실패해도 경고 없이 넘어가는 알려진 문제(npm/cli#4828)라서, 다시 받으면 해결된다.
 
 ## 배포
 
-`worker/`에서 실행한다. 아래 "처음 한 번"을 마친 뒤에는, `main`에 push하면 Workers Builds가 배포한다.
+저장소 맨 위 폴더에서 실행한다. 아래 "처음 한 번"을 마친 뒤에는, `main`에 push하면 Workers Builds가 배포한다.
 
 ### 처음 한 번
 
@@ -260,7 +262,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
    ```
 
 3. Turnstile 위젯: Cloudflare 대시보드 → Turnstile → 위젯 추가. 호스트 이름에는 `zalpha-decoder-api.<계정 서브도메인>.workers.dev`와, 정해지면 정식 도메인을 넣는다. 모드는 Managed.
-   - 사이트 키 → Workers Builds의 Build variables `PUBLIC_TURNSTILE_SITE_KEY` (수동 배포라면 `web/.env`)
+   - 사이트 키 → Workers Builds의 Build variables `PUBLIC_TURNSTILE_SITE_KEY` (수동 배포라면 `.env`)
    - 비밀 키 → `npx wrangler secret put TURNSTILE_SECRET_KEY`
 4. IP 해시 키: `openssl rand -base64 32`로 만든 값을 `npx wrangler secret put IP_HASH_SECRET`에 넣는다.
 5. `wrangler.jsonc`의 `ALLOWED_ORIGINS`에 배포 주소(예: `https://zalpha-decoder-api.<계정 서브도메인>.workers.dev`)를 넣는다.
@@ -269,10 +271,10 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 ### 수동 배포 (Workers Builds 없이)
 
 ```bash
-npm run setup && npm run check && cd worker && npx wrangler deploy
+npm run deploy                   # = npm run check && wrangler deploy
 ```
 
-D1 마이그레이션은 자동으로 적용되지 않는다. `worker/migrations/`에 파일을 추가했다면, 배포 전에 `npx wrangler d1 migrations apply zalpha-decoder --remote`를 먼저 실행한다.
+D1 마이그레이션은 자동으로 적용되지 않는다. `migrations/`에 파일을 추가했다면, 배포 전에 `npx wrangler d1 migrations apply zalpha-decoder --remote`를 먼저 실행한다.
 
 ### 배포 뒤 확인
 
