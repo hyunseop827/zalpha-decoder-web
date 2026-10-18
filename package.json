@@ -1,7 +1,7 @@
 {
   "name": "zalpha-decoder",
   "private": true,
-  "description": "Same install and checks for GitHub Actions (CI) and Cloudflare Workers Builds (CD).",
+  "description": "Install and check scripts, run locally and by Cloudflare Workers Builds before each deploy.",
   "scripts": {
     "setup": "npm ci --prefix worker && npm ci --prefix web",
     "check": "npm run typecheck --prefix worker && npm test --prefix worker && npm run build --prefix web"

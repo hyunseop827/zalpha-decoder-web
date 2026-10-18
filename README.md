@@ -11,8 +11,7 @@
 ```
 web/           Astro 정적 사이트 → web/dist
 worker/        Cloudflare Worker: /api/*, 매시 Cron, web/dist 정적 서빙
-.github/       CI (GitHub Actions)
-package.json   CI와 Workers Builds가 같이 쓰는 setup / check 스크립트
+package.json   setup / check 스크립트 (로컬과 Workers Builds가 같이 씀)
 ```
 
 사이트와 API는 하나의 Worker(`zalpha-decoder-api`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `web/dist`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
@@ -181,7 +180,7 @@ npm run dev                      # http://localhost:8787 (사이트 + API)
 - 프론트엔드를 고치면서 바로 보려면, `wrangler dev`를 띄운 채로 `cd web && npm run dev`를 실행한다(http://localhost:4321, `/api`는 8787로 프록시). 단, 개발 서버에는 `_headers`(CSP)가 적용되지 않는다. CSP까지 확인하려면 `npm run build` 후 8787에서 본다.
 - 로컬에서는 Cloudflare가 공개한 Turnstile 테스트 키를 쓴다. 사이트 키는 `1x00000000000000000000AA`, 비밀 키는 `.dev.vars.example`에 있고, 둘 다 항상 통과한다.
 - Cron을 직접 실행: `curl http://localhost:8787/cdn-cgi/handler/scheduled`
-- 테스트·타입 검사·빌드를 CI와 똑같이 한 번에: 저장소 루트에서 `npm run setup && npm run check`
+- 테스트·타입 검사·빌드를 배포 때와 똑같이 한 번에: 저장소 루트에서 `npm run setup && npm run check`
 
 - 샘플 실행: `cd worker && npm run samples`. 옵션은 `--per-lang 5`, `--lang en`, `--limit 3`, `--base <URL>`이고, 원본 응답은 `worker/samples/latest.json`에 저장된다(커밋하지 않음).
 - Lighthouse(모바일): `wrangler dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`
@@ -213,17 +212,15 @@ npm run dev                      # http://localhost:8787 (사이트 + API)
 
 ## CI/CD
 
-| 단계 | 어디서 | 언제 | 하는 일 |
-| --- | --- | --- | --- |
-| CI | GitHub Actions (`.github/workflows/ci.yml`) | `main` push, PR | `npm run setup` → `npm run check` |
-| CD | Cloudflare Workers Builds (GitHub 연동) | `main` push | `npm run check` 통과 시에만 `wrangler deploy` |
+`main`에 push하면 Cloudflare Workers Builds가 검사하고 배포한다. 별도의 CI(GitHub Actions)는 두지 않는다.
 
-두 곳 모두 루트 `package.json`의 같은 스크립트를 쓴다.
+1. `npm run setup`: `worker/`, `web/`에서 `npm ci`
+2. `npm run check`: Worker 타입 검사 → Worker 테스트 → `astro check` + 사이트 빌드
+3. 2번이 통과할 때만 `npx wrangler deploy`
 
-- `npm run setup`: `worker/`, `web/`에서 `npm ci`
-- `npm run check`: Worker 타입 검사 → Worker 테스트 → `astro check` + 사이트 빌드
+검사가 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
 
-Workers Builds의 빌드 명령에도 `npm run check`가 들어 있어서, 테스트가 깨진 커밋을 `main`에 바로 push해도 배포되지 않는다. GitHub Actions에는 Cloudflare 자격 증명이 필요 없다. 테스트는 로컬 workerd에서 돌고 Workers AI를 부르지 않는다.
+push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run setup && npm run check`
 
 ### Workers Builds 연결 (처음 한 번)
 
@@ -235,11 +232,11 @@ Workers Builds의 빌드 명령에도 `npm run check`가 들어 있어서, 테�
 | Root directory | `worker` |
 | Build command | `cd .. && npm run setup && npm run check` |
 | Deploy command | `npx wrangler deploy` |
-| Non-production branch builds | 끔 (PR 검사는 GitHub Actions가 한다) |
+| Non-production branch builds | 끔 (`main`에서만 작업한다) |
 | Build variables | `NODE_VERSION` = `22`, `SKIP_DEPENDENCY_INSTALL` = `true`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL` |
 
 - `SKIP_DEPENDENCY_INSTALL`: Workers Builds의 자동 설치를 끈다. 설치는 빌드 명령의 `npm run setup`이 `worker/`와 `web/` 둘 다 한다.
-- `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬·CI와 같은 22로 맞춘다.
+- `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
 - `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다.
 - 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다.
 
