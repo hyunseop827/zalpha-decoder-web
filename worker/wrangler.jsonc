@@ -6,6 +6,14 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
+  // The Astro site (web/dist) is served as static assets; only /api/* runs this Worker.
+  // Static requests are free and don't count as Worker invocations. Build web first.
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+
   // Workers AI (default provider, free daily neuron allocation).
   "ai": { "binding": "AI" },
 
