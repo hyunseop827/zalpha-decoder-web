@@ -237,6 +237,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 | Non-production branch builds | 끔 (`main`에서만 작업한다) |
 | Build variables | `NODE_VERSION` = `22`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL` |
 
+- 연결하기 전에 push한 커밋은 빌드되지 않는다. 첫 빌드는 연결한 뒤의 첫 push 때 시작된다.
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
 - `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다.
 - 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다.
