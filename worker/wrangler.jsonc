@@ -17,9 +17,8 @@
   // Workers AI (default provider, free daily neuron allocation).
   "ai": { "binding": "AI" },
 
-  // Result cache (30-day TTL) and popular.json. IDs are filled in by
-  // `wrangler deploy` auto-provisioning, or set them after `wrangler kv namespace create`.
-  "kv_namespaces": [{ "binding": "CACHE" }],
+  // Result cache (30-day TTL) and popular.json. Namespace "zalpha-decoder-cache".
+  "kv_namespaces": [{ "binding": "CACHE", "id": "0e39e97010a64c8eb2e09bf5df3c2130" }],
 
   // Counts and per-IP-hash daily limits. KV's free plan allows only 1,000 writes/day,
   // so anything written on every request lives in D1 (100k rows written/day).
@@ -27,6 +26,7 @@
     {
       "binding": "DB",
       "database_name": "zalpha-decoder",
+      "database_id": "3b115640-93df-44ed-87cf-ae1578dcef8f",
       "migrations_dir": "migrations"
     }
   ],
