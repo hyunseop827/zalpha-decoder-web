@@ -4,6 +4,7 @@
 //   npm run dev                                   # in another terminal (needs DEBUG_META=1 in .dev.vars for token usage)
 //   node scripts/run-samples.mjs                  # all 20
 //   node scripts/run-samples.mjs --lang en --limit 5
+//   node scripts/run-samples.mjs --per-lang 5     # first 5 English + first 5 Korean
 //   node scripts/run-samples.mjs --base https://<deployed-host> --token <turnstile token>
 //
 // Writes the raw responses to samples/latest.json.
@@ -19,6 +20,10 @@ const token = args.token ?? "XXXX.DUMMY.TOKEN.XXXX";
 
 let samples = JSON.parse(await readFile(new URL("./samples.json", import.meta.url), "utf8"));
 if (args.lang) samples = samples.filter((s) => s.lang === args.lang);
+if (args["per-lang"]) {
+  const n = Number(args["per-lang"]);
+  samples = ["en", "ko"].flatMap((lang) => samples.filter((s) => s.lang === lang).slice(0, n));
+}
 if (args.limit) samples = samples.slice(0, Number(args.limit));
 
 const results = [];
@@ -64,8 +69,15 @@ if (usage.length) {
   const avg = (k) => Math.round(usage.reduce((s, u) => s + (u[k] ?? 0), 0) / usage.length);
   const retries = results.filter((r) => (r.body?.meta?.attempts ?? 1) > 1).length;
   const ok = results.filter((r) => r.status === 200).length;
+  const neurons = usage.filter((u) => u.neurons != null);
+  const avgNeurons = neurons.reduce((s, u) => s + u.neurons, 0) / (neurons.length || 1);
+  const perDecode = (neurons.reduce((s, u) => s + u.neurons, 0) / (results.filter((r) => r.cache === "MISS").length || 1));
   console.log(
     `\n${ok}/${results.length} ok · ${usage.length} model calls · ${retries} needed a retry · ` +
-      `avg ${avg("input_tokens")} input / ${avg("output_tokens")} output tokens per call`,
+      `avg ${avg("input_tokens")} input / ${avg("output_tokens")} output tokens per call` +
+      (neurons.length
+        ? ` · avg ${avgNeurons.toFixed(1)} neurons per call, ${perDecode.toFixed(1)} per decoded miss` +
+          ` → ~${Math.floor(10000 / perDecode)} misses/day on the free 10,000 neurons`
+        : ""),
   );
 }

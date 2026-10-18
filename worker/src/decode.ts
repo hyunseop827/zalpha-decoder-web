@@ -6,7 +6,7 @@ import { type ModelOutput, parseModelOutput } from "./schema";
 import type { Direction } from "./text";
 
 /** Bump when prompts/decode.md or the output schema changes; old cache entries are then ignored. */
-export const PROMPT_VERSION = "1";
+export const PROMPT_VERSION = "3";
 
 const LANGUAGE_LINE: Record<Direction, string> = {
   "en-ko": "source: English → target: Korean. Write the renderings and every explanation in Korean (explanations end in ~다).",
