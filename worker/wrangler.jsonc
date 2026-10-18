@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zalpha-decoder-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // Workers AI (default provider, free daily neuron allocation).
+  "ai": { "binding": "AI" },
+
+  // Result cache (30-day TTL) and popular.json. IDs are filled in by
+  // `wrangler deploy` auto-provisioning, or set them after `wrangler kv namespace create`.
+  "kv_namespaces": [{ "binding": "CACHE" }],
+
+  // Counts and per-IP-hash daily limits. KV's free plan allows only 1,000 writes/day,
+  // so anything written on every request lives in D1 (100k rows written/day).
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zalpha-decoder",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Hourly: rebuild popular.json, drop expired IP-hash rows.
+  "triggers": { "crons": ["0 * * * *"] },
+
+  "vars": {
+    "MODEL_PROVIDER": "workers-ai",
+    "WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+    "WORKERS_AI_JSON_MODE": "off",
+    "ANTHROPIC_MODEL": "claude-haiku-5-5",
+    "DAILY_LIMIT": "30",
+    "POPULAR_MIN_COUNT": "3",
+    "ALLOWED_ORIGINS": "",
+    "DEBUG_META": "0"
+  },
+
+  // Lets `import prompt from "../prompts/decode.md"` bundle the prompt as a string.
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }]
+}
