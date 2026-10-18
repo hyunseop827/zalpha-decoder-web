@@ -5,7 +5,9 @@ node_modules/
 !.dev.vars.example
 .env
 .env.*
+!.env.example
 dist/
 .DS_Store
 worker-configuration.d.ts
 worker/samples/
+.astro/
