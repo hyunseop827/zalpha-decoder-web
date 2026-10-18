@@ -1,0 +1,425 @@
+// Same detection rule the API uses for direction "auto".
+import { type Direction, detectDirection } from "../../../worker/src/text";
+
+type Style = "formal" | "casual" | "meme";
+
+interface DecodeResponse {
+  direction: Direction;
+  renderings: Record<Style, { text: string; why: string }> & { meme: { exact_match: boolean } };
+  terms: { term: string; meaning: string; origin: string }[];
+  caution: string;
+  cached: boolean;
+}
+
+interface PopularResponse {
+  items: { text: string; direction: Direction; count: number }[];
+}
+
+const MAX_CHARS = 200;
+const STYLES: Style[] = ["formal", "casual", "meme"];
+
+// Result labels follow the reader's language: en-ko results are read in Korean, ko-en in English.
+const LABELS = {
+  ko: {
+    formal: "격식",
+    casual: "캐주얼",
+    meme: "밈",
+    terms: "표현 풀이",
+    origin: "유래",
+    approx: "딱 맞는 밈은 없어서 가장 가까운 유행 표현이에요.",
+    copy: (s: string) => `${s} 표현 복사`,
+    copied: "복사됨",
+  },
+  en: {
+    formal: "Formal",
+    casual: "Casual",
+    meme: "Meme",
+    terms: "Expressions",
+    origin: "Origin",
+    approx: "No exact meme match, so this is the closest trending expression.",
+    copy: (s: string) => `Copy ${s.toLowerCase()} version`,
+    copied: "Copied",
+  },
+};
+
+const ERRORS: Record<string, string> = {
+  invalid_input: "1~200자 사이로 입력해 주세요.",
+  turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
+  daily_limit: "오늘 새로 디코드할 수 있는 횟수를 다 썼어요. 이미 디코드된 표현은 계속 볼 수 있어요.",
+  quota_exhausted: "오늘 무료 처리량을 모두 썼어요. 한국 시간 오전 9시에 다시 열려요.",
+  model_busy: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.",
+  decode_failed: "이 문장은 디코드하지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.",
+  network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
+};
+const GENERIC_ERROR = "문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
+
+// From the iOS app's empty-input messages.
+const EMPTY_MESSAGES = [
+  "디코드할 텍스트를 입력하세요.",
+  "뭐라도 입력해 주세요 🙏",
+  "no 텍스트, no 디코드",
+  "Zalpha도 실제 텍스트가 필요합니다.",
+  "빈칸으로는 어렵습니다...",
+  "이건 sub3 행동입니다.",
+];
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const form = $<HTMLFormElement>("decode-form");
+const input = $<HTMLTextAreaElement>("input");
+const counter = $("counter");
+const submit = $<HTMLButtonElement>("submit");
+const submitLabel = $("submit-label");
+const swap = $<HTMLButtonElement>("swap");
+const autoChip = $<HTMLButtonElement>("auto-chip");
+const srcLang = $("src-lang");
+const dstLang = $("dst-lang");
+const message = $("form-message");
+const results = $("results");
+const caution = $("caution");
+const cautionText = $("caution-text");
+const memeNote = $("meme-note");
+const terms = $("terms");
+const termsTitle = $("terms-title");
+const termsList = $("terms-list");
+const popular = $("popular");
+const popularList = $("popular-list");
+const themeToggle = $<HTMLButtonElement>("theme-toggle");
+const turnstileBox = $("turnstile");
+
+let manualDirection: Direction | null = null;
+// A popular item fixes the direction only for that item; typing new text goes back to auto.
+let directionFromPopular = false;
+let busy = false;
+let lastResult: DecodeResponse | null = null;
+
+/* ---------- Direction ---------- */
+
+function currentDirection(): Direction {
+  return manualDirection ?? detectDirection(input.value);
+}
+
+function renderDirection() {
+  const d = currentDirection();
+  srcLang.textContent = d === "en-ko" ? "영어" : "한국어";
+  dstLang.textContent = d === "en-ko" ? "한국어" : "영어";
+  autoChip.setAttribute("aria-pressed", String(manualDirection === null));
+}
+
+swap.addEventListener("click", () => {
+  manualDirection = currentDirection() === "en-ko" ? "ko-en" : "en-ko";
+  directionFromPopular = false;
+  renderDirection();
+});
+
+autoChip.addEventListener("click", () => {
+  manualDirection = null;
+  renderDirection();
+});
+
+/* ---------- Input ---------- */
+
+function renderCounter() {
+  const n = [...input.value].length;
+  counter.textContent = `${n}/${MAX_CHARS}`;
+  counter.classList.toggle("is-near", n > MAX_CHARS - 20);
+}
+
+input.addEventListener("input", () => {
+  if (directionFromPopular) {
+    manualDirection = null;
+    directionFromPopular = false;
+  }
+  renderCounter();
+  renderDirection();
+});
+
+input.addEventListener("keydown", (e) => {
+  // Korean IME: Enter that commits a syllable must not submit.
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault();
+    form.requestSubmit();
+  }
+});
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  void decode(input.value);
+});
+
+/* ---------- Turnstile (loaded on first interaction, keeps the first paint free of third parties) ---------- */
+
+interface TurnstileApi {
+  render(el: HTMLElement, options: Record<string, unknown>): string;
+  reset(id: string): void;
+}
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
+
+let turnstileReady: Promise<void> | null = null;
+let widgetId: string | undefined;
+let pendingToken: string | null = null;
+const tokenWaiters: ((token: string | null) => void)[] = [];
+
+function deliverToken(token: string | null) {
+  const waiter = tokenWaiters.shift();
+  if (waiter) waiter(token);
+  else pendingToken = token;
+}
+
+function loadTurnstile(): Promise<void> {
+  turnstileReady ??= new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("turnstile failed to load"));
+    document.head.append(script);
+  })
+    .then(() => {
+      widgetId = window.turnstile!.render(turnstileBox, {
+        sitekey: turnstileBox.dataset.sitekey,
+        action: "decode",
+        appearance: "interaction-only",
+        language: "ko",
+        "refresh-expired": "auto",
+        callback: (token: string) => deliverToken(token),
+        "expired-callback": () => (pendingToken = null),
+        "error-callback": () => deliverToken(null),
+      });
+    })
+    .catch(() => {
+      turnstileReady = null;
+    });
+  return turnstileReady;
+}
+
+/** A fresh single-use token, or null if Turnstile is unavailable (cache hits still work without one). */
+async function takeToken(): Promise<string | null> {
+  await loadTurnstile();
+  if (!window.turnstile || widgetId === undefined) return null;
+  if (pendingToken) {
+    const token = pendingToken;
+    pendingToken = null;
+    return token;
+  }
+  return new Promise((resolve) => {
+    tokenWaiters.push(resolve);
+    setTimeout(() => {
+      const i = tokenWaiters.indexOf(resolve);
+      if (i >= 0) {
+        tokenWaiters.splice(i, 1);
+        resolve(null);
+      }
+    }, 30_000);
+  });
+}
+
+/** Tokens are single-use: start solving the next one in the background. */
+function refreshToken() {
+  if (window.turnstile && widgetId !== undefined) window.turnstile.reset(widgetId);
+}
+
+input.addEventListener("focus", () => void loadTurnstile(), { once: true });
+
+/* ---------- Decode ---------- */
+
+function showMessage(text: string) {
+  message.textContent = text;
+  message.hidden = false;
+}
+
+function setBusy(on: boolean) {
+  busy = on;
+  submit.disabled = on;
+  submit.setAttribute("aria-busy", String(on));
+  submitLabel.textContent = on ? "디코드 중…" : "디코드";
+  results.setAttribute("aria-busy", String(on));
+}
+
+async function decode(raw: string) {
+  if (busy) return;
+  const text = raw.trim().replace(/\s+/g, " ");
+  message.hidden = true;
+  if (!text) {
+    showMessage(EMPTY_MESSAGES[Math.floor(Math.random() * EMPTY_MESSAGES.length)]!);
+    input.focus();
+    return;
+  }
+  if ([...text].length > MAX_CHARS) {
+    showMessage(ERRORS.invalid_input!);
+    return;
+  }
+
+  setBusy(true);
+  results.hidden = false;
+  const direction = currentDirection();
+  try {
+    const token = await takeToken();
+    let res: Response;
+    try {
+      res = await fetch("/api/decode", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text, direction, turnstileToken: token ?? undefined }),
+      });
+    } catch {
+      throw new Error("network");
+    } finally {
+      refreshToken();
+    }
+    const body = (await res.json().catch(() => null)) as (DecodeResponse & { error?: { code: string } }) | null;
+    if (!res.ok || !body?.renderings) throw new Error(body?.error?.code ?? "unknown");
+    renderResult(body);
+  } catch (err) {
+    const code = err instanceof Error ? err.message : "unknown";
+    showMessage(ERRORS[code] ?? GENERIC_ERROR);
+    if (lastResult) renderResult(lastResult);
+    else results.hidden = true;
+  } finally {
+    setBusy(false);
+  }
+}
+
+function renderResult(data: DecodeResponse) {
+  lastResult = data;
+  const labels = LABELS[data.direction === "en-ko" ? "ko" : "en"];
+  results.lang = data.direction === "en-ko" ? "ko" : "en";
+
+  for (const style of STYLES) {
+    const r = data.renderings[style];
+    results.querySelector(`[data-label="${style}"]`)!.textContent = labels[style];
+    results.querySelector(`[data-text="${style}"]`)!.textContent = r.text;
+    results.querySelector(`[data-why="${style}"]`)!.textContent = r.why;
+    const copy = results.querySelector<HTMLButtonElement>(`[data-copy="${style}"]`)!;
+    copy.setAttribute("aria-label", labels.copy(labels[style]));
+    copy.classList.remove("is-copied");
+  }
+
+  memeNote.textContent = labels.approx;
+  memeNote.hidden = data.renderings.meme.exact_match;
+
+  cautionText.textContent = data.caution;
+  caution.hidden = !data.caution;
+
+  termsTitle.textContent = labels.terms;
+  termsList.replaceChildren(
+    ...data.terms.flatMap((t) => {
+      const dt = document.createElement("dt");
+      dt.textContent = t.term;
+      const dd = document.createElement("dd");
+      dd.textContent = t.meaning;
+      const nodes: HTMLElement[] = [dt, dd];
+      if (t.origin) {
+        const origin = document.createElement("dd");
+        origin.className = "origin";
+        origin.textContent = `${labels.origin}: ${t.origin}`;
+        nodes.push(origin);
+      }
+      return nodes;
+    }),
+  );
+  terms.hidden = data.terms.length === 0;
+
+  const top = results.getBoundingClientRect().top;
+  if (top > window.innerHeight * 0.6 || top < 0) {
+    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    results.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  }
+}
+
+results.addEventListener("click", async (e) => {
+  const button = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
+  if (!button || !lastResult) return;
+  const style = button.dataset.copy as Style;
+  try {
+    await navigator.clipboard.writeText(lastResult.renderings[style].text);
+  } catch {
+    return;
+  }
+  const labels = LABELS[lastResult.direction === "en-ko" ? "ko" : "en"];
+  const original = button.getAttribute("aria-label") ?? "";
+  button.classList.add("is-copied");
+  button.setAttribute("aria-label", labels.copied);
+  setTimeout(() => {
+    button.classList.remove("is-copied");
+    button.setAttribute("aria-label", original);
+  }, 1500);
+});
+
+/* ---------- Popular ---------- */
+
+async function loadPopular() {
+  let data: PopularResponse;
+  try {
+    const res = await fetch("/api/popular");
+    if (!res.ok) return;
+    data = await res.json();
+  } catch {
+    return;
+  }
+  if (!data.items?.length) return;
+  popularList.replaceChildren(
+    ...data.items.map((item) => {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "pop-item";
+      const text = document.createElement("span");
+      text.className = "pop-text";
+      text.lang = item.direction === "en-ko" ? "en" : "ko";
+      text.textContent = item.text;
+      const dir = document.createElement("span");
+      dir.className = "pop-dir";
+      dir.textContent = item.direction === "en-ko" ? "EN→KO" : "KO→EN";
+      button.append(text, dir);
+      button.addEventListener("click", () => {
+        input.value = item.text;
+        manualDirection = item.direction;
+        directionFromPopular = true;
+        renderCounter();
+        renderDirection();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        void decode(item.text);
+      });
+      li.append(button);
+      return li;
+    }),
+  );
+  popular.hidden = false;
+}
+
+/* ---------- Theme ---------- */
+
+function effectiveTheme(): "light" | "dark" {
+  const set = document.documentElement.dataset.theme;
+  if (set === "light" || set === "dark") return set;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function renderThemeButton() {
+  themeToggle.setAttribute("aria-label", effectiveTheme() === "dark" ? "라이트 모드로 전환" : "다크 모드로 전환");
+}
+
+themeToggle.addEventListener("click", () => {
+  const next = effectiveTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("theme", next);
+  } catch {
+    // Private mode or blocked storage: the choice just won't persist.
+  }
+  renderThemeButton();
+});
+
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderThemeButton);
+
+/* ---------- Start ---------- */
+
+renderCounter();
+renderDirection();
+renderThemeButton();
+void loadPopular();
