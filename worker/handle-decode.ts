@@ -1,7 +1,7 @@
 import { consumeDailyLimit, countExpressions, refundDailyLimit, reserveModelCall, reservePaidCall } from "./counts";
 import { kstDay, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "./day";
 import { DecodeFailedError, type DecodeRun, runDecode } from "./decode";
-import { allowedHostnames, error, json, originAllowed, readBodyLimited } from "./http";
+import { allowedHostnames, error, isStorageLimitError, json, originAllowed, readBodyLimited } from "./http";
 import { dailyIpHash, inputKeys, ipIdentity } from "./keys";
 import { log } from "./log";
 import { type ModelAdapter, anthropicKey, createAdapter, createFallbackAdapter } from "./providers";
@@ -211,6 +211,8 @@ export async function handleDecode(
       const beforeRetry = () => reserveModelCall(env.DB, aiDay, globalLimit);
       run = await runDecode(primary, text, direction, { key: countKey }, { beforeRetry });
     } catch (err) {
+      // D1's daily limit, hit while reserving the retry: index.ts answers it as storage_limit.
+      if (isStorageLimitError(err)) throw err;
       freeFailed = failureKind(err);
     }
   }
@@ -230,6 +232,7 @@ export async function handleDecode(
         run = await runDecode(paidAdapter, text, direction, { key: countKey, fallback }, { beforeRetry });
         adapter = paidAdapter;
       } catch (err) {
+        if (isStorageLimitError(err)) throw err;
         paidFailed = failureKind(err);
       }
     } else {

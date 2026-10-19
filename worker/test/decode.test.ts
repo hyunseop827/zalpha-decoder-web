@@ -292,6 +292,26 @@ describe("POST /api/decode", () => {
     expect((await decode(body, deps(new FakeAdapter([koOutput()])))).status).toBe(status);
   });
 
+  it("lets D1's daily limit, hit while reserving a retry, through as a storage limit", async () => {
+    let reservations = 0;
+    const limited = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop !== "prepare") return Reflect.get(target, prop);
+        return (sql: string) => {
+          if (sql.includes("INSERT INTO ai_daily") && ++reservations > 1) {
+            throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
+          }
+          return target.prepare(sql);
+        };
+      },
+    });
+    const adapter = new FakeAdapter(["not json", koOutput()]); // the first reply fails, so a retry is reserved
+    await expect(
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { DB: limited } as Partial<Env>),
+    ).rejects.toThrow("exceeded D1's free tier daily");
+    expect(adapter.calls).toBe(1);
+  });
+
   it("refuses a body over 8KB before parsing it", async () => {
     const adapter = new FakeAdapter([new Error("unexpected model call")]);
     const res = await decode(JSON.stringify({ text: "x", pad: "가".repeat(3000), turnstileToken: "t" }), deps(adapter));
