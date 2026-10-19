@@ -47,14 +47,14 @@
 ### 배포와 운영
 - [ ] `expression_daily` 테이블을 지운다. `0006`부터 새 코드는 쓰지 않는다(월별 횟수는 `expression_monthly`, 이전 버전이 쓴 것은 트리거가 옮긴다). README의 "추가 먼저, 삭제는 나중" 규칙대로 push 두 번으로 나눈다. ① `cleanupExpired`의 `expression_daily` 단계와 그 테스트를 뺐다(2026-10-19, 이 push). ② 이 push가 배포된 뒤의 push에서 `DROP TABLE expression_daily` 마이그레이션을 넣는다(트리거도 함께 지워진다). 이전 버전으로 되돌릴 일이 없다고 판단한 뒤에 한다.
 - [x] Workers Builds 배포 명령에 D1 마이그레이션 적용을 넣었다: `npx wrangler d1 migrations apply zalpha-decoder --remote && npx wrangler deploy`(2026-10-19, 소유자). 첫 push에서 `0005`·`0006`이 배포 전에 자동으로 적용되는 것을 확인했다(빌드 토큰에 D1 권한 있음).
-- [ ] README에 D1 Time Travel(7일) 복구 방법을 적는다.
-- [ ] 롤백은 대시보드에서 이전 버전으로 되돌린 뒤 `git revert`도 해야 다음 push에서 다시 배포되지 않는다. 이 내용을 README에 적는다.
-- [ ] 빌드할 때 `PUBLIC_TURNSTILE_SITE_KEY`가 비어 있으면 빌드를 실패시킨다(테스트 키가 실수로 배포되는 것을 막는다).
+- [x] README에 D1 Time Travel(7일) 복구 방법을 적었다(2026-10-19, "되돌리기와 복구").
+- [x] 롤백은 대시보드에서 이전 버전으로 되돌린 뒤 `git revert`도 해야 다음 push에서 다시 배포되지 않는다. README에 적었다(2026-10-19).
+- [x] Workers Builds에서 `PUBLIC_TURNSTILE_SITE_KEY`가 비어 있거나 테스트 키면 빌드를 멈춘다(2026-10-19, `scripts/check-build-env.mjs`).
 
 ### 작은 보안 보강
-- [ ] 요청 본문을 다 읽기 전에 크기(8KB)를 먼저 확인한다.
-- [ ] Turnstile 검증 결과의 `hostname`과 `action`도 확인한다.
-- [ ] KV·D1 한도 초과 오류를 일반 500 대신 503으로 알려 준다.
+- [x] 요청 본문을 다 읽기 전에 크기(8KB)를 먼저 확인한다(2026-10-19, `readBodyLimited`).
+- [x] Turnstile 검증 결과의 `hostname`(`ALLOWED_ORIGINS`)과 `action`(`decode`)도 확인한다(2026-10-19).
+- [x] KV·D1 무료 하루 한도 초과를 500 대신 `503 storage_limit`(UTC 자정까지 `retry-after`)으로 알려 준다(2026-10-19).
 
 ## 번역 품질
 
@@ -92,10 +92,10 @@
 
 ## 화면과 접근성
 
-- [ ] 광고 차단기 때문에 Turnstile 스크립트가 막혔을 때 정확한 안내를 보여 준다.
-- [ ] 결과 위에 어떤 문장을 변환한 결과인지 보여 준다.
-- [ ] 결과가 나오면 스크린리더가 읽어 주게 한다.
-- [ ] 첫 변환 때 로딩 스켈레톤이 납작하게 보이는 문제를 고친다.
+- [x] 광고 차단기 때문에 Turnstile 스크립트가 막혔을 때 정확한 안내를 보여 준다(2026-10-19).
+- [x] 결과 위에 어떤 문장을 변환한 결과인지 보여 준다(2026-10-19).
+- [x] 결과가 나오면 스크린리더가 읽어 주게 한다(2026-10-19, `role="status"`).
+- [x] 첫 변환 때 로딩 스켈레톤이 납작하게 보이는 문제를 고쳤다(2026-10-19).
 
 ## 2단계 (권장 순서)
 

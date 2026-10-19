@@ -156,13 +156,15 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 | 400 | `invalid_json`, `invalid_input` | 본문이나 입력값이 잘못됨 |
 | 403 | `turnstile_failed` | 캐시 미스인데 Turnstile 검증 실패 |
 | 403 | `forbidden_origin` | `ALLOWED_ORIGINS`에 없는 출처 |
-| 413 | `payload_too_large` | 본문 8KB 초과 |
+| 413 | `payload_too_large` | 본문 8KB 초과. `Content-Length`가 8KB를 넘으면 읽지 않고, 없으면 8KB까지만 읽고 끊는다 |
 | 429 | `daily_limit` | 이 사람의 오늘(한국 날짜) 새 디코드 횟수 초과. `retry-after`는 한국 시간 자정까지 남은 초 |
 | 502 | `decode_failed` | 모델 응답이 검증에 실패하고, 재시도도 실패했거나 전체 상한 때문에 재시도하지 못함. 유료 보충이 켜져 있으면, 유료 모델의 응답도 검증에 실패했거나(거절 포함), 무료 모델이 이 입력에서 실패했는데 유료 쪽도 답하지 못한 경우(유료 상한, 장애) |
 | 503 | `new_decodes_paused` | `DAILY_LIMIT` 또는 `GLOBAL_DAILY_LIMIT`가 `0`이라 새 디코드를 멈춤. 캐시 적중은 계속 응답한다 |
 | 503 | `daily_cap_reached` | 오늘(UTC 날짜) 전체 모델 호출이 `GLOBAL_DAILY_LIMIT`에 닿음. `retry-after`는 UTC 자정(한국 시간 오전 9시)까지 남은 초. 이 사람의 일일 제한 1회는 돌려준다. 유료 보충이 켜져 있으면 무료 쪽(상한이나 할당)과 유료 상한(한국 날짜 `PAID_DAILY_LIMIT`)이 모두 찼을 때 나가고, `retry-after`는 둘 중 먼저 풀리는 쪽(한국 시간 자정 또는 오전 9시)까지 남은 초다. 무료 상한이 찬 뒤 유료 모델이 장애·키 오류·속도 제한으로 실패했을 때도 나간다(보충이 없을 때와 같은 응답, `retry-after`는 UTC 자정). 일일 제한 1회는 무료 모델을 부르지 않았고, 유료 모델도 부르지 않았거나 장애·키 오류·속도 제한으로 실패했을 때 돌려준다 |
 | 503 | `quota_exhausted` | Workers AI 무료 처리량 소진 (재시도하지 않음). 유료 보충이 켜져 있으면 유료 모델로 넘기고, 유료 모델이 장애·키 오류·속도 제한으로 실패했을 때만 나간다 |
 | 503 | `model_busy` | 모델 쪽 속도 제한 |
+| 503 | `storage_limit` | 무료 플랜의 하루 D1(읽기 500만 행·쓰기 10만 행) 또는 KV 한도 초과. `retry-after`는 UTC 자정(한국 시간 오전 9시)까지 남은 초. 이때는 캐시 적중과 `/api/popular`도 같은 응답이 나갈 수 있다 |
+| 500 | `internal` | 그 밖의 처리하지 못한 오류(`unhandled` 로그) |
 
 ### `GET /api/popular`
 
@@ -193,6 +195,8 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다. 전체 일일 상한(기본 400회)은 모든 사람의 모델 호출을 합해서 센다. 상한에 걸린 요청은 그 사람의 제한 횟수를 깎지 않는다.
 - `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 캐시 적중과 인기 목록은 계속 나간다. 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 멈추려면 `wrangler.jsonc`도 고친다.
 - 집계는 Turnstile을 통과한 요청만 하고 한 사람이 한 표현을 하루 1번만 올리므로, 스크립트나 반복 입력으로 목록을 밀어 올리기 어렵다. `caution`이 붙은 문장과 연락처처럼 보이는 문장은 집계하지 않는다.
+- Turnstile 토큰은 Cloudflare 검증(siteverify) 통과만으로 받지 않는다. `ALLOWED_ORIGINS`의 호스트 이름에서 풀었고 페이지의 `decode` 동작으로 받은 토큰이어야 한다(실패 이유 `hostname_mismatch`, `action_mismatch`). 사이트 키는 공개값이라 다른 페이지에서도 위젯을 띄울 수 있기 때문이다. 로컬의 테스트 비밀 키는 이 확인을 건너뛴다.
+- 요청 본문은 8KB까지만 읽는다(`413 payload_too_large`).
 - 정적 페이지는 엄격한 CSP를 쓴다(`public/_headers`). 인라인 스크립트와 스타일이 없어서 `'unsafe-inline'`이 필요 없다. 외부 출처는 Turnstile(`challenges.cloudflare.com`) 하나뿐이고, 입력창에 처음 포커스할 때 불러온다.
 
 ## 검색 노출
@@ -239,7 +243,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 
 - 어디서 보나: Cloudflare 대시보드 → Workers → `zalpha-decoder-web` → Observability(Logs) 탭. 무료 플랜은 최근 3일치를 보관한다. 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
 - 형식: 이벤트마다 JSON 한 줄이다. 이벤트 이름과 항목 이름은 영어로 둔다(대시보드에서 이 이름으로 검색한다). 주요 이벤트: `decode`, `model_call`, `count`, `usage`, `cleanup`, `popular_rebuilt`.
-- 소유자가 봐야 하는 줄에는 한국어 설명 `msg`가 붙는다: `unhandled`, `count_error`, `store_error`, `cleanup_error`, `usage_error`, `popular_error`, `usage_warning`, 그리고 키·크레딧·권한·모델 문제로 거절됐거나(`error: "config"`) 무료 할당이 바닥난(`error: "quota"`) `model_call`. 대시보드에서 `msg`가 있는 줄만 거르면 손볼 일만 보인다.
+- 소유자가 봐야 하는 줄에는 한국어 설명 `msg`가 붙는다: `unhandled`, `storage_limit`, `count_error`, `store_error`, `cleanup_error`, `usage_error`, `popular_error`, `usage_warning`, 그리고 키·크레딧·권한·모델 문제로 거절됐거나(`error: "config"`) 무료 할당이 바닥난(`error: "quota"`) `model_call`. 대시보드에서 `msg`가 있는 줄만 거르면 손볼 일만 보인다.
 - 알림은 오지 않는다. 대시보드에서 직접 본다(알림은 [후속 작업](docs/FOLLOW-UP.md)의 모니터링 항목).
 
 비용: 2026-10-19 비교 테스트에서 잰 Haiku 5.5 비용은 1건당 약 $0.00034다. 하루 100회를 모두 써도 약 $0.034/일(한 달 약 $1)이 최악이다. 재시도도 100회 안에서 세므로 이보다 늘지 않는다. 하루 500건이어도 KV 쓰기(1,000/일)와 D1 쓰기 한도 안이다.
@@ -359,12 +363,28 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 `main`에 push하면 Cloudflare Workers Builds가 검사하고 배포한다. 별도의 CI(GitHub Actions)는 두지 않는다.
 
 1. 의존성 설치 (Workers Builds가 자동으로 `npm ci`)
-2. `npm run check`: Worker 타입 검사 → Worker 테스트 → `astro check` + 사이트 빌드
+2. `npm run check`: Worker 타입 검사 → Worker 테스트 → 사이트 키 확인 → `astro check` + 사이트 빌드
 3. 2번이 통과할 때만 아직 적용하지 않은 D1 마이그레이션을 원격에 적용하고(`npx wrangler d1 migrations apply zalpha-decoder --remote`), 그것도 성공하면 `npx wrangler deploy`
 
 검사나 마이그레이션 적용이 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
 
 push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run check`
+
+사이트 키 확인(`scripts/check-build-env.mjs`): 배포용 빌드, 즉 Workers Builds(`WORKERS_CI=1`)와 `npm run deploy`(`REQUIRE_REAL_SITE_KEY=1`)에서는 `PUBLIC_TURNSTILE_SITE_KEY`가 비어 있거나 Cloudflare 테스트 키면 빌드를 멈춘다. 그대로 배포되면 페이지가 테스트 키를 쓰고, 그 토큰은 실제 비밀 키 검증에서 모두 떨어져 새 디코드가 전부 `turnstile_failed`가 되기 때문이다. 키는 Astro 빌드와 같은 순서로 찾는다(환경 변수 → `.env.production.local` → `.env.production` → `.env.local` → `.env`). 빌드 로그에 `PUBLIC_TURNSTILE_SITE_KEY: 실제 키 확인됨`이 찍히면 통과다. 그 밖의 로컬 빌드(`npm run dev`, `npm run check`)는 어떤 키를 쓰는지만 알려 준다.
+
+### 되돌리기와 복구
+
+- **코드 되돌리기**: 대시보드 → Workers → `zalpha-decoder-web` → Deployments에서 이전 버전을 고르거나 `npx wrangler rollback`. 그다음 문제 커밋을 `git revert <커밋>`으로 되돌려 push한다. 이걸 안 하면 다음 push 때 문제 코드가 다시 배포된다.
+- 마이그레이션은 코드를 되돌려도 되돌아가지 않는다. 그래서 마이그레이션은 추가만 하고, 이전 코드가 새 테이블 구조에서도 돌게 만든다(`0006`의 트리거가 이전 버전의 집계를 옮겨 적는 것도 그래서다).
+- **DB 되돌리기(D1 Time Travel)**: 잘못된 SQL이나 명령으로 데이터가 망가졌을 때 DB 전체를 특정 시각으로 되돌린다. 무료 플랜은 최근 7일까지다. 되돌린 시각 뒤의 기록(집계, 내린 표현, 일일 제한)은 모두 사라진다.
+
+  ```bash
+  npx wrangler d1 time-travel info zalpha-decoder --timestamp=2026-10-19T08:00:00Z     # 그 시각의 북마크 확인
+  npx wrangler d1 time-travel restore zalpha-decoder --timestamp=2026-10-19T08:00:00Z  # 그 시각으로 되돌리기
+  ```
+
+  `restore`는 되돌리기 직전 상태의 북마크도 알려 준다. 잘못 되돌렸다면 `npx wrangler d1 time-travel restore zalpha-decoder --bookmark=<그 북마크>`로 다시 돌아간다.
+- KV(번역 캐시, `popular.json`)는 되돌리는 기능이 없다. 캐시는 다시 디코드하면 채워지고, `popular.json`은 매시 Cron이 다시 만든다.
 
 ### Workers Builds 연결 (처음 한 번)
 
@@ -455,10 +475,10 @@ npx wrangler d1 migrations apply zalpha-decoder --remote
 ### 수동 배포 (Workers Builds 없이)
 
 ```bash
-npm run deploy                   # = npm run check && wrangler deploy
+npm run deploy                   # = 사이트 키 확인을 켠 npm run check && wrangler deploy
 ```
 
-D1 마이그레이션은 자동으로 적용되지 않는다. `migrations/`에 파일을 추가했다면, 배포 전에 `npx wrangler d1 migrations apply zalpha-decoder --remote`를 먼저 실행한다.
+`.env`에 실제 `PUBLIC_TURNSTILE_SITE_KEY`가 있어야 한다. 없거나 테스트 키면 빌드가 멈춘다. D1 마이그레이션은 자동으로 적용되지 않는다. `migrations/`에 파일을 추가했다면, 배포 전에 `npx wrangler d1 migrations apply zalpha-decoder --remote`를 먼저 실행한다.
 
 ### 배포 뒤 확인
 
