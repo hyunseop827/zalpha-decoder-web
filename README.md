@@ -53,7 +53,6 @@ Cron (매시 정각)     기한이 지난 행 삭제 → 무료·유료 호출 �
 | D1 `DB` | `rate_limits` | 한국 날짜별 IP 해시와 새 디코드 횟수. 그날이 끝나면 삭제 |
 | D1 `DB` | `ai_daily` | UTC 날짜별 전체 모델 호출 수 (7일 보관) |
 | D1 `DB` | `paid_daily` | 한국 날짜별 전체 유료 모델 호출 수 (90일 보관) |
-| D1 `DB` | `term_counts`, `daily_counts` | 예전 문장 단위 집계(`0001`). 이제 쓰지 않는다. 나중 마이그레이션에서 지운다 |
 
 집계와 제한을 KV가 아니라 D1에 두는 이유: KV 무료 플랜은 쓰기가 하루 1,000회라서, 요청마다 쓰면 하루 수백 건에서 막힌다. D1 무료 플랜은 하루 10만 행까지 쓸 수 있고 증가 연산이 원자적이다.
 
@@ -151,7 +150,7 @@ Cron (매시 정각)     기한이 지난 행 삭제 → 무료·유료 호출 �
   - 일일 제한: `HMAC(IP_HASH_SECRET, 한국 날짜|사람)` (`rate_limits`)
   - 표현 중복 확인: `HMAC(IP_HASH_SECRET, 한국 날짜|사람|표현 키)` (`expression_seen`). IP에서 나온 값을 일일 제한 밖에서도 쓰는 것은 스펙과 다른 점이고, 의도한 것이다([인기 목록](#인기-목록-표현-단위-집계)).
 - 두 해시 모두 날짜가 들어가서 날마다 바뀌므로 다른 날짜끼리 이어 볼 수 없다. 그날(한국 날짜)이 끝난 뒤 첫 Cron에 행을 지우므로 길어야 약 25시간 남는다. Cron은 삭제를 인기 목록 갱신보다 먼저 하고 표마다 따로 실행해서, 다른 단계가 실패해도 지난 날짜의 행이 남지 않게 한다.
-- D1에는 입력 문장을 저장하지 않는다(예전 `term_counts`에 남은 문장은 그 테이블을 지울 때 함께 지워진다). 인기 집계에는 모델이 뽑은 표현만 남는다. 번역 결과는 KV에 30일 캐시되고, 그 키는 입력의 해시다.
+- D1에는 입력 문장을 저장하지 않는다(예전 문장 단위 집계 테이블 `term_counts`·`daily_counts`는 `0004`에서 지웠다). 인기 집계에는 모델이 뽑은 표현만 남는다. 번역 결과는 KV에 30일 캐시되고, 그 키는 입력의 해시다.
 - 로그에는 입력 문장을 남기지 않는다. 입력은 키 해시로만 식별한다.
 - 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다. 전체 일일 상한(기본 400회)은 모든 사람의 모델 호출을 합해서 센다. 상한에 걸린 요청은 그 사람의 제한 횟수를 깎지 않는다.
 - `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 캐시 적중과 인기 목록은 계속 나간다. 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 멈추려면 `wrangler.jsonc`도 고친다.
@@ -330,11 +329,13 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 | Branch | `main` |
 | Root directory | 비워 둠 (저장소 맨 위) |
 | Build command | `npm run check` |
-| Deploy command | `npx wrangler deploy` |
+| Deploy command | `npx wrangler d1 migrations apply zalpha-decoder --remote && npx wrangler deploy` |
 | Non-production branch builds | 끔 (`main`에서만 작업한다) |
 | Build variables | `NODE_VERSION` = `22`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL`, (검색 노출을 열 때) `PUBLIC_ALLOW_INDEXING` = `true` |
 
 - 연결하기 전에 push한 커밋은 빌드되지 않는다. 첫 빌드는 연결한 뒤의 첫 push 때 시작된다.
+- Deploy command는 `migrations/`에서 아직 적용하지 않은 파일을 원격 D1에 먼저 적용하고, 성공하면 배포한다. 적용할 것이 없으면 그대로 배포한다. 빌드 토큰(Settings → Build의 API token)에 D1 편집 권한이 없으면 이 단계에서 빌드가 실패하고, 사이트에는 이전 버전이 남는다.
+- 마이그레이션은 적용된 뒤 배포가 실패해도 되돌아가지 않는다. 그동안 이전 코드가 새 테이블 구조로 돌기 때문에, 마이그레이션은 추가만 하고(테이블·열 추가) 지우는 것은 새 코드가 더는 쓰지 않게 된 다음 배포의 별도 마이그레이션으로 한다(`0002`에서 추가, `0004`에서 삭제).
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
 - `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`·`PUBLIC_ALLOW_INDEXING`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다. 링크 공유 베타 동안 `PUBLIC_ALLOW_INDEXING`은 넣지 않는다.
 - 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다. 대시보드(Worker → Settings → Variables and Secrets, 종류 Secret)에서 넣어도 `npx wrangler secret put`과 같다.
@@ -354,7 +355,7 @@ npx wrangler d1 migrations apply zalpha-decoder --remote
 
 순서가 바뀌면 무료 모델이 답하지 못한 요청이 `paid_daily`를 찾다가 500(`internal`)으로 실패하고, Cron의 `paid_daily` 정리와 `usage` 줄도 실패한다(다른 정리와 인기 목록 갱신은 계속 돈다). 무료 모델이 답한 요청과 캐시 적중은 영향이 없다. `0003`은 테이블을 추가하기만 해서, 먼저 적용해도 지금 배포된 버전에는 영향이 없다.
 
-`ANTHROPIC_API_KEY`는 Worker 시크릿(`npx wrangler secret put ANTHROPIC_API_KEY`, 또는 대시보드의 Secret 종류)이어야 하고, 만료일이 없는 유효한 키여야 한다. 키가 만료되거나 폐기되면 유료 호출이 401로 실패한다(`model_call` 로그에 `error: "unavailable"`과 `401`, `decode` 로그에 `fallback_failed: "unavailable"`). 응답은 보충이 없을 때와 같다(무료 상한이 찼으면 `daily_cap_reached`와 일일 제한 1회 반환, 무료 할당이 끝났으면 `quota_exhausted`). 실패한 호출도 유료 상한에서 1회씩 쓰고 요청 하나가 재시도까지 2회를 쓰므로, 한국 날짜로 하루 약 `PAID_DAILY_LIMIT`의 절반(100이면 약 50건) 요청 뒤에는 유료 상한이 차서 유료 호출도 멈춘다. 키가 아예 없으면 보충을 건너뛰고 `decode` 로그에 `paid: "no_key"`가 찍힌다.
+`ANTHROPIC_API_KEY`는 Worker 시크릿(`npx wrangler secret put ANTHROPIC_API_KEY`, 또는 대시보드의 Secret 종류)이어야 하고, 만료일이 없는 유효한 키여야 한다. 키가 만료되거나 폐기되면 유료 호출이 401로 실패한다(`model_call` 로그에 `error: "config"`와 `401`, `decode` 로그에 `fallback_failed: "config"`). 크레딧 부족(400·402), 권한 없음(403), 없는 모델(404)도 같은 `config`다. 응답은 보충이 없을 때와 같다(무료 상한이 찼으면 `daily_cap_reached`와 일일 제한 1회 반환, 무료 할당이 끝났으면 `quota_exhausted`). `config` 실패는 다시 시도해도 같으므로 재시도하지 않는다. 실패한 호출도 유료 상한에서 1회를 쓰므로, 한국 날짜로 하루 약 `PAID_DAILY_LIMIT`(100)건 요청 뒤에는 유료 상한이 차서 유료 호출도 멈춘다. Anthropic은 거절한 요청에 요금을 매기지 않는다. 키가 아예 없으면 보충을 건너뛰고 `decode` 로그에 `paid: "no_key"`가 찍힌다.
 
 ### 표현 집계 버전을 배포하기 전에 (마이그레이션 0002)
 
