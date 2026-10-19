@@ -5,6 +5,7 @@ import {
   blockStatements,
   blockTarget,
   expressionKeyFor,
+  groupBlocked,
   lookupStatements,
   unblockStatements,
 } from "../../scripts/block-sql.ts";
@@ -67,10 +68,12 @@ describe("block keys", () => {
     expect(await expressionKeyFor(direction, term)).toBe(await expressionKey(direction, term));
   });
 
-  it("covers both directions and guesses one from the script", async () => {
-    expect((await target("slaps")).direction).toBe("en-ko");
-    expect((await target("킹받네")).direction).toBe("ko-en");
-    expect(Object.keys((await target("slaps")).keys)).toEqual(["en-ko", "ko-en"]);
+  it("covers both directions", async () => {
+    const t = await target("slaps");
+    expect(t.keys).toEqual({
+      "en-ko": await expressionKey("en-ko", "slaps"),
+      "ko-en": await expressionKey("ko-en", "slaps"),
+    });
   });
 
   it("refuses empty or overlong terms", async () => {
@@ -91,12 +94,15 @@ describe("block and unblock", () => {
     expect(await table("expression_counts")).toEqual([expect.objectContaining({ display: "fr" })]);
     expect(await table("blocked_expressions")).toEqual([
       expect.objectContaining({ display: "slaps", direction: "en-ko", total: 2, first_seen: T, blocked_at: T + 60 }),
+      expect.objectContaining({ display: "Slaps", direction: "ko-en", total: 0, blocked_at: T + 60 }),
     ]);
     expect(await popular()).toEqual(["fr:2"]);
 
     // A third person: "slaps" is skipped before any seen claim, "fr" still counts.
     expect(await count("3.3.3.3", ["slaps", "fr"])).toEqual({ expressions: 2, counted: 1, blocked: 1 });
     expect((await table("blocked_expressions"))[0]).toEqual(expect.objectContaining({ total: 2 }));
+    // ... and in the other direction too ("이 노래 slaps" is a ko-en decode).
+    expect(await count("4.4.4.4", ["slaps"], "ko-en")).toEqual({ expressions: 1, counted: 0, blocked: 1 });
     expect(await popular()).toEqual(["fr:3"]);
 
     await run(unblockStatements(t, T + 120));
@@ -107,13 +113,15 @@ describe("block and unblock", () => {
     expect(await popular()).toEqual(["fr:3", "slaps:2"]);
   });
 
-  it("blocks an expression nobody has counted yet, under the direction its script suggests", async () => {
+  it("blocks an expression nobody has counted yet, in both directions", async () => {
     const t = await target("킹받네");
     await run(blockStatements(t, T));
     expect(await table("blocked_expressions")).toEqual([
+      expect.objectContaining({ key: t.keys["en-ko"], direction: "en-ko", display: "킹받네", total: 0 }),
       expect.objectContaining({ key: t.keys["ko-en"], direction: "ko-en", display: "킹받네", total: 0 }),
     ]);
     expect(await count("1.1.1.1", ["킹받네"], "ko-en")).toEqual({ expressions: 1, counted: 0, blocked: 1 });
+    expect(await count("1.1.1.1", ["킹받네"], "en-ko")).toEqual({ expressions: 1, counted: 0, blocked: 1 });
     expect(await table("expression_counts")).toEqual([]);
 
     // Lifting it leaves no empty row behind.
@@ -129,11 +137,15 @@ describe("block and unblock", () => {
     await run(blockStatements(t, T));
     await run(blockStatements(t, T + 5));
     expect(await table("blocked_expressions")).toEqual([
-      expect.objectContaining({ display: "it's giving", total: 2, blocked_at: T }),
+      expect.objectContaining({ direction: "en-ko", display: "it's giving", total: 2, blocked_at: T }),
+      expect.objectContaining({ direction: "ko-en", display: "it's giving", total: 0, blocked_at: T }),
     ]);
     const [counted, blocked] = await run(lookupStatements(t));
     expect(counted).toEqual([]);
-    expect(blocked).toEqual([expect.objectContaining({ display: "it's giving", total: 2 })]);
+    expect(blocked).toEqual([
+      expect.objectContaining({ direction: "en-ko", total: 2 }),
+      expect.objectContaining({ direction: "ko-en", total: 0 }),
+    ]);
 
     await run(unblockStatements(t, T + 10));
     await run(unblockStatements(t, T + 20));
@@ -147,7 +159,7 @@ describe("block and unblock", () => {
     const [move] = blockStatements(t, T);
     await run([move!]); // copied, but the delete never ran
     await run(blockStatements(t, T + 5));
-    expect(await table("blocked_expressions")).toEqual([expect.objectContaining({ total: 2 })]);
+    expect((await table("blocked_expressions")).map((r) => r.total)).toEqual([2, 0]);
     expect(await table("expression_counts")).toEqual([]);
   });
 
@@ -173,10 +185,23 @@ describe("block and unblock", () => {
     await run(blockStatements(t, old + 60));
 
     await cleanupExpired(env, NOW);
-    expect(await table("blocked_expressions")).toHaveLength(1);
+    expect(await table("blocked_expressions")).toHaveLength(2);
 
     await run(unblockStatements(t, T));
     await cleanupExpired(env, NOW);
     expect(await table("expression_counts")).toEqual([expect.objectContaining({ display: "slaps", total: 1, last_seen: T })]);
+  });
+
+  it("lists one entry per expression, with the count in each direction it had", () => {
+    const rows = [
+      { key: "en-ko:aaa", direction: "en-ko", display: "slaps", total: 4, blocked_at: T },
+      { key: "ko-en:aaa", direction: "ko-en", display: "Slaps", total: 0, blocked_at: T },
+      { key: "en-ko:bbb", direction: "en-ko", display: "킹받네", total: 0, blocked_at: T + 9 },
+      { key: "ko-en:bbb", direction: "ko-en", display: "킹받네", total: 0, blocked_at: T + 9 },
+    ] as const;
+    expect(groupBlocked([...rows])).toEqual([
+      { display: "킹받네", totals: {}, blocked_at: T + 9 },
+      { display: "slaps", totals: { "en-ko": 4 }, blocked_at: T },
+    ]);
   });
 });

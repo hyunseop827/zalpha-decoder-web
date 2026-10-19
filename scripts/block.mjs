@@ -2,10 +2,11 @@
 // Takes an expression off the popular list, puts it back, or lists what is blocked. Runs against
 // the deployed D1 and KV through wrangler (logged in with `npx wrangler login`).
 //
-//   npm run block -- "표현"       # move its counts to blocked_expressions; never counted again
-//   npm run unblock -- "표현"     # put the counts back; it can rejoin the list at the next hourly rebuild
-//   npm run blocked               # what is blocked now
-//   ... -- --local                # the local `npm run dev` database instead
+//   npm run block -- "표현"            # move its counts to blocked_expressions; never counted again
+//   npm run unblock -- "표현"          # put the counts back; it can rejoin the list at the next hourly rebuild
+//   npm run blocked                    # what is blocked now
+//   npm run blocked -- --local         # the local `npm run dev` database instead (after the `--`:
+//                                      # npm keeps a --local before it for itself)
 //
 // The SQL lives in scripts/block-sql.ts (tested in worker/test/block.test.ts).
 
@@ -16,6 +17,7 @@ import {
   blockStatements,
   blockTarget,
   expressionKeyFor,
+  groupBlocked,
   lookupStatements,
   unblockStatements,
 } from "./block-sql.ts";
@@ -23,11 +25,18 @@ import {
 const DB = "zalpha-decoder";
 const POPULAR_KEY = "popular.json";
 const DIRECTION_NAME = { "en-ko": "영어 표현", "ko-en": "한국어 표현" };
+const USAGE = '사용법: npm run block -- "표현" | npm run unblock -- "표현" | npm run blocked  (로컬 DB는 끝에 -- --local)';
 
-const argv = process.argv.slice(2);
-const where = argv.includes("--local") ? "--local" : "--remote";
-const [command, ...rest] = argv.filter((a) => a !== "--local");
-const term = rest.join(" ");
+const [command, ...rest] = process.argv.slice(2);
+const flags = rest.filter((a) => a.startsWith("--"));
+const unknown = flags.filter((f) => f !== "--local" && f !== "--remote");
+if (unknown.length || (flags.includes("--local") && flags.includes("--remote"))) {
+  console.error(`모르는 옵션이에요: ${flags.join(" ")}\n${USAGE}`);
+  process.exit(1);
+}
+const where = flags.includes("--local") ? "--local" : "--remote";
+const term = rest.filter((a) => !a.startsWith("--")).join(" ");
+const place = where === "--local" ? "로컬 DB" : "배포된 DB";
 
 function wrangler(args) {
   const run = spawnSync("npx", ["wrangler", ...args], { encoding: "utf8" });
@@ -44,30 +53,51 @@ function sql(statements) {
   return out.map((r) => r.results ?? []);
 }
 
-/** Drops the blocked keys from the cached popular list now, instead of at the next hourly rebuild. */
+/**
+ * Drops the blocked keys from the cached popular list now, instead of at the next hourly rebuild.
+ * Returns how many items it dropped, or null when the cache couldn't be read or written; the D1
+ * block already holds, and the next rebuild leaves the expression out anyway.
+ */
 async function dropFromPopular(target) {
   let raw;
   try {
     raw = wrangler(["kv", "key", "get", POPULAR_KEY, "--binding", "CACHE", where, "--text"]);
-  } catch {
-    return 0; // no list built yet
+  } catch (err) {
+    // No list built yet: --remote fails with a 404, --local prints "Value not found".
+    if (/\b404\b|not found/i.test(String(err))) return 0;
+    console.error(String(err).split("\n").slice(0, 3).join("\n"));
+    return null;
   }
   let payload;
   try {
     payload = JSON.parse(raw);
   } catch {
-    return 0;
+    return 0; // "Value not found" (--local) or no list yet
   }
+  const items = payload.items ?? [];
   const blocked = new Set(Object.values(target.keys));
   const keep = [];
-  for (const item of payload.items ?? []) {
+  for (const item of items) {
     if (!blocked.has(await expressionKeyFor(item.direction, item.text))) keep.push(item);
   }
-  const dropped = (payload.items ?? []).length - keep.length;
-  if (dropped) {
+  if (keep.length === items.length) return 0;
+  try {
     wrangler(["kv", "key", "put", POPULAR_KEY, JSON.stringify({ ...payload, items: keep }), "--binding", "CACHE", where]);
+  } catch (err) {
+    console.error(String(err).split("\n").slice(0, 3).join("\n"));
+    return null;
   }
-  return dropped;
+  return items.length - keep.length;
+}
+
+function popularLine(dropped) {
+  if (dropped === null) return "인기 목록 캐시는 고치지 못했어요. 다음 정각 갱신 때 빠져요.";
+  return dropped ? "지금 인기 목록에서도 뺐어요. 사이트에는 몇 분 안에 반영돼요." : "지금 인기 목록에는 없었어요.";
+}
+
+/** A copy-pasteable command: the term in single quotes, so zsh doesn't expand ! or $. */
+function hint(cmd, t) {
+  return `npm run ${cmd} -- '${t.term.replaceAll("'", "'\\''")}'${where === "--local" ? " --local" : ""}`;
 }
 
 function kstTime(seconds) {
@@ -84,31 +114,26 @@ async function target() {
 }
 
 const now = Math.floor(Date.now() / 1000);
-const place = where === "--local" ? "로컬 DB" : "배포된 DB";
 
 if (command === "block") {
   const t = await target();
   const [counted, blocked] = sql(lookupStatements(t));
-  if (!counted.length && blocked.length) {
-    console.log(`'${t.term}'은(는) 이미 내려져 있어요. (${place})`);
-    process.exit(0);
-  }
-  sql(blockStatements(t, now));
+  const already = !counted.length && blocked.length === Object.keys(t.keys).length;
+  if (!already) sql(blockStatements(t, now));
+  // Also on a re-run, so it repairs the cached list if the last run couldn't.
   const dropped = await dropFromPopular(t);
-  if (counted.length) {
+  if (already) {
+    console.log(`'${t.term}'은(는) 이미 내려져 있어요.`);
+  } else if (counted.length) {
     for (const row of counted) {
       console.log(`'${row.display}'(${DIRECTION_NAME[row.direction]}, 누적 ${row.total}회)을(를) 내렸어요.`);
     }
-    console.log("집계는 blocked_expressions로 옮겼고, 이 표현은 앞으로 세지 않아요.");
+    console.log("집계는 blocked_expressions로 옮겼고, 이 표현은 영어·한국어 어느 쪽으로 들어와도 세지 않아요.");
   } else {
-    console.log(`'${t.term}'은(는) 아직 집계된 적이 없어서, ${DIRECTION_NAME[t.direction]}으로 미리 막아 뒀어요.`);
+    console.log(`'${t.term}'은(는) 아직 집계된 적이 없어서 미리 막아 뒀어요. 영어·한국어 어느 쪽으로 들어와도 세지 않아요.`);
   }
-  console.log(
-    dropped
-      ? `지금 인기 목록에서도 뺐어요. 사이트에는 몇 분 안에 반영돼요. (${place})`
-      : `지금 인기 목록에는 없었어요. (${place})`,
-  );
-  console.log(`되돌리기: npm run unblock -- "${t.term}"`);
+  console.log(`${popularLine(dropped)} (${place})`);
+  if (!already) console.log(`되돌리기: ${hint("unblock", t)}`);
 } else if (command === "unblock") {
   const t = await target();
   const [, blocked] = sql(lookupStatements(t));
@@ -117,27 +142,28 @@ if (command === "block") {
     process.exit(0);
   }
   sql(unblockStatements(t, now));
-  for (const row of blocked) {
-    console.log(
-      row.total > 0
-        ? `'${row.display}'(${DIRECTION_NAME[row.direction]}, 누적 ${row.total}회)을(를) 되돌렸어요.`
-        : `'${row.display}'의 미리 막아 둔 것을 풀었어요.`,
-    );
+  const restored = blocked.filter((row) => row.total > 0);
+  for (const row of restored) {
+    console.log(`'${row.display}'(${DIRECTION_NAME[row.direction]}, 누적 ${row.total}회)을(를) 되돌렸어요.`);
   }
-  if (blocked.some((row) => row.total > 0)) {
+  if (restored.length) {
     console.log(`다음 정각 인기 목록 갱신 때 조건을 채우면 다시 보여요. (${place})`);
+  } else {
+    console.log(`'${t.term}'을(를) 미리 막아 둔 것을 풀었어요. (${place})`);
   }
 } else if (command === "list") {
   const [rows] = sql([LIST_BLOCKED]);
-  if (!rows.length) {
+  const entries = groupBlocked(rows);
+  if (!entries.length) {
     console.log(`내려진 표현이 없어요. (${place})`);
   } else {
-    console.log(`내려진 표현 ${rows.length}개 (${place}, 시각은 한국 시간)`);
-    for (const row of rows) {
-      console.log(`- ${row.display}  ${DIRECTION_NAME[row.direction]}  누적 ${row.total}회  ${kstTime(row.blocked_at)}`);
+    console.log(`내려진 표현 ${entries.length}개 (${place}, 시각은 한국 시간)`);
+    for (const e of entries) {
+      const totals = Object.entries(e.totals).map(([d, n]) => `${DIRECTION_NAME[d]} ${n}회`);
+      console.log(`- ${e.display}  ${totals.length ? `누적 ${totals.join(", ")}` : "미리 막음"}  ${kstTime(e.blocked_at)}`);
     }
   }
 } else {
-  console.error('사용법: npm run block -- "표현" | npm run unblock -- "표현" | npm run blocked');
+  console.error(USAGE);
   process.exit(1);
 }
