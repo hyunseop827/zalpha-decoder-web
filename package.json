@@ -10,7 +10,7 @@
     "typecheck": "npm run types --silent && tsc -p worker",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
-    "deploy": "npm run check && wrangler deploy",
+    "deploy": "REQUIRE_REAL_SITE_KEY=1 npm run check && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply zalpha-decoder --local",
     "samples": "node scripts/run-samples.mjs",
     "block": "node scripts/expressions.mjs block",
