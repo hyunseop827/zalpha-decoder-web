@@ -15,7 +15,7 @@
 // included. Results are cached under the prompt version, so after changing the prompt, bump
 // PROMPT_VERSION (worker/decode.ts) or a run just reads the old replies back (x-cache HIT).
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -71,6 +71,11 @@ if (args.score) {
   results = await readRun(args.score);
 } else {
   const out = resolve(args.out ?? fileURLToPath(new URL("../samples/latest.json", import.meta.url)));
+  // A saved run cost free quota and samples/ isn't in git, so a named --out never replaces one.
+  if (args.out && (await stat(out).catch(() => null))) {
+    console.error(`${args.out}이(가) 이미 있어요. 저장해 둔 실행을 덮어쓰지 않도록 다른 이름을 쓰세요.`);
+    process.exit(1);
+  }
   if (args.compare && out === resolve(args.compare)) {
     console.error(`--compare 파일(${args.compare})에 새 결과를 덮어쓰게 돼요. --out으로 다른 파일을 지정하세요.`);
     process.exit(1);

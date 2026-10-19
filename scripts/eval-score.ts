@@ -89,6 +89,7 @@ export const CHECKS = {
   origin: "유래 지어내기 없음",
   explain_avoid: "설명에 개인정보 없음",
   meme_differs: "밈이 캐주얼과 다름",
+  no_note: "번역 안에 괄호 메모 없음",
 } as const;
 
 export type CheckId = keyof typeof CHECKS;
@@ -389,6 +390,11 @@ export function scoreSample(run: SampleRun): CheckResult[] {
   tests.push(["meme_differs", (b) =>
     bare(b.renderings.meme.text) === bare(b.renderings.casual.text) ? "캐주얼과 같음" : null,
   ]);
+  // A note such as "폼 미쳤음(부정적)" belongs in `why`, not in what a person would say.
+  tests.push(["no_note", (b) => {
+    const noted = STYLES.filter((s) => /[()（）]/u.test(b.renderings[s].text));
+    return noted.length ? noted.map((s) => `${s} ${quote(b.renderings[s].text)}`).join("; ") : null;
+  }]);
 
   if (!body) {
     const code = (run.body as { error?: { code?: string } } | null)?.error?.code;

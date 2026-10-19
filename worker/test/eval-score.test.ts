@@ -331,6 +331,12 @@ describe("scoreSample", () => {
     expect(failed(scoreSample(run("bro got chopped after that haircut", body, { terms: ["chopped"] })))).toEqual(["terms"]);
   });
 
+  it("flags a note in parentheses inside a rendering", () => {
+    const body = koReply();
+    body.renderings.meme.text = "머리 자르고 얼굴 실종됨(부정적)";
+    expect(failed(scoreSample(run("bro got chopped", body)))).toEqual(["no_note"]);
+  });
+
   it("flags explaining ordinary words such as 진짜", () => {
     const body = enReply();
     body.terms.push({ term: "진짜", meaning: "Means really.", origin: "" });
