@@ -1,4 +1,5 @@
 import { daysBefore, kstDay, utcDay } from "./day";
+import { dailyCaps } from "./handle-decode";
 import { json } from "./http";
 import { log } from "./log";
 
@@ -27,13 +28,22 @@ export interface PopularPayload {
 export async function runCron(env: Env, now: Date): Promise<PopularPayload> {
   await cleanupExpired(env, now);
   await logUsage(env, now);
-  return rebuildPopular(env, now);
+  try {
+    return await rebuildPopular(env, now);
+  } catch (err) {
+    log("popular_error", { message: err instanceof Error ? err.message : String(err) });
+    throw err;
+  }
 }
+
+/** Share of a daily cap that triggers a `usage_warning` line. */
+const USAGE_WARNING_SHARE = 0.8;
 
 /**
  * One `usage` line: model calls yesterday and today, keyed by day. `free` is ai_daily (UTC days,
  * GLOBAL_DAILY_LIMIT), `paid` is paid_daily (KST days, PAID_DAILY_LIMIT). A day with no calls is 0.
- * Never throws: a failed query must not stop the popular rebuild.
+ * Plus a `usage_warning` line for each cap that today's calls have used 80% of, every hour until
+ * the day resets. Never throws: a failed query must not stop the popular rebuild.
  */
 export async function logUsage(env: Env, now: Date): Promise<void> {
   const yesterday = daysBefore(now, 1);
@@ -47,6 +57,14 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
     const free = await read("ai_daily", [utcDay(yesterday), utcDay(now)]);
     const paid = await read("paid_daily", [kstDay(yesterday), kstDay(now)]);
     log("usage", { free, paid });
+    const { globalLimit, paidLimit } = dailyCaps(env);
+    const today = [
+      { kind: "free", n: free[utcDay(now)] ?? 0, cap: globalLimit },
+      { kind: "paid", n: paid[kstDay(now)] ?? 0, cap: paidLimit },
+    ];
+    for (const u of today) {
+      if (u.cap > 0 && u.n >= Math.ceil(u.cap * USAGE_WARNING_SHARE)) log("usage_warning", u);
+    }
   } catch (err) {
     log("usage_error", { message: err instanceof Error ? err.message : String(err) });
   }

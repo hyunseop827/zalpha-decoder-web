@@ -780,11 +780,43 @@ describe("popular cron", () => {
       const events = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
       expect(events.filter((e) => String(e.event).startsWith("usage"))).toEqual([
         { event: "usage", free: { "2026-10-17": 398, "2026-10-18": 12 }, paid: { "2026-10-18": 3, "2026-10-19": 0 } },
-        { event: "usage_error", message: "boom" },
+        { event: "usage_error", message: "boom", msg: "모델 호출 수를 읽지 못했어요." },
       ]);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("warns once a cap is 80% used today, with a Korean line for the owner", async () => {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-17', 100), ('2026-10-18', 80)"),
+      env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-10-18', 3)"),
+    ]);
+    const warnings = async (vars: Partial<Env>) => {
+      const spy = vi.spyOn(console, "log");
+      try {
+        await logUsage({ ...env, ...vars }, NOW);
+        return spy.mock.calls
+          .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+          .filter((e) => e.event === "usage_warning");
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    // GLOBAL_DAILY_LIMIT is 100 in the tests: 80 is 80%. Yesterday's 100 doesn't count.
+    expect(await warnings({})).toEqual([
+      {
+        event: "usage_warning",
+        kind: "free",
+        n: 80,
+        cap: 100,
+        msg: "오늘 무료 모델 호출이 하루 상한의 80% 이상이에요 (80/100).",
+      },
+    ]);
+    expect(await warnings({ GLOBAL_DAILY_LIMIT: "101", PAID_DAILY_LIMIT: "3" })).toEqual([
+      expect.objectContaining({ kind: "paid", n: 3, cap: 3 }),
+    ]);
+    expect(await warnings({ GLOBAL_DAILY_LIMIT: "0", PAID_DAILY_LIMIT: "0" })).toEqual([]); // paused: no cap to warn about
   });
 
   it("returns an empty list before the first rebuild", async () => {
