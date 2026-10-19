@@ -3,9 +3,9 @@
 --
 -- Blocking moves the expression_counts row here, totals included, so `npm run unblock` can put it
 -- back as it was. While a key is here, countExpressions skips it (no `seen` claim, no total, no
--- daily count) and the popular rebuild leaves it out. Its old expression_daily rows stay (numbers
--- under the key hash only) and age out after 90 days as usual. Rows here are never deleted by the
--- cron: a block lasts until it is lifted.
+-- per-period count) and the popular rebuild leaves it out. Its old per-period counts stay
+-- (numbers under the key hash only), so an unblocked expression comes back with them. Rows here
+-- are never deleted by the cron: a block lasts until it is lifted.
 CREATE TABLE blocked_expressions (
   key        TEXT PRIMARY KEY,                -- "<direction>:<sha256(normalized term)>", as in expression_counts
   direction  TEXT    NOT NULL,

@@ -81,18 +81,27 @@ async function dropFromPopular(target) {
   }
   const blocked = new Set(Object.values(target.keys));
   let dropped = 0;
-  const lists = [];
-  for (const list of Array.isArray(payload.lists) ? payload.lists : []) {
-    const items = [];
-    for (const item of list.items ?? []) {
-      if (blocked.has(await expressionKeyFor(list.direction, item.text))) dropped++;
-      else items.push(item);
+  const keep = async (items, direction) => {
+    const kept = [];
+    for (const item of items ?? []) {
+      if (blocked.has(await expressionKeyFor(item.direction ?? direction, item.text))) dropped++;
+      else kept.push(item);
     }
-    lists.push({ ...list, items });
+    return kept;
+  };
+  let next;
+  if (Array.isArray(payload.lists)) {
+    const lists = [];
+    for (const list of payload.lists) lists.push({ ...list, items: await keep(list.items, list.direction) });
+    next = { ...payload, lists };
+  } else {
+    // A Worker from before the monthly lists ({ items: [{ text, direction, count }] }), e.g. this
+    // script running ahead of a deploy, or after a rollback.
+    next = { ...payload, items: await keep(payload.items) };
   }
   if (!dropped) return 0;
   try {
-    wrangler(["kv", "key", "put", POPULAR_KEY, JSON.stringify({ ...payload, lists }), "--binding", "CACHE", where]);
+    wrangler(["kv", "key", "put", POPULAR_KEY, JSON.stringify(next), "--binding", "CACHE", where]);
   } catch (err) {
     console.error(String(err).split("\n").slice(0, 3).join("\n"));
     return null;

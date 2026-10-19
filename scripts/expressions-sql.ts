@@ -83,8 +83,9 @@ export function blockStatements(t: BlockTarget, now: number): string[] {
 
 /**
  * Puts blocked rows back into expression_counts as they were (all-time counts are never deleted,
- * so a long block loses nothing). A direction nobody had counted (total 0) is just lifted. Its expression_daily rows never left, so it rejoins the popular list at the next
- * hourly rebuild if it still has the counts.
+ * so a long block loses nothing). A direction nobody had counted (total 0) is just lifted. Its
+ * monthly counts (expression_monthly) never left, so it rejoins the popular list at the next
+ * hourly rebuild if this month's count is high enough.
  */
 export function unblockStatements(t: BlockTarget): string[] {
   return [

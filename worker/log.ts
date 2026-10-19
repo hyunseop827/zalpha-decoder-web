@@ -11,9 +11,11 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
   cleanup_error: (f) => `지난 데이터(${f.table})를 지우지 못했어요. 다음 정각에 다시 해요.`,
   usage_error: () => "모델 호출 수를 읽지 못했어요.",
   popular_error: () => "인기 목록을 다시 만들지 못했어요. 지난번 목록이 그대로 보여요.",
-  archive_error: () => "지난달 인기 목록을 보관하지 못했어요. 다음 정각에 다시 해요.",
+  // The free cap counts UTC days (Workers AI resets at 00:00 UTC), the paid cap KST days.
   usage_warning: (f) =>
-    `오늘 ${f.kind === "paid" ? "유료" : "무료"} 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}).`,
+    f.kind === "paid"
+      ? `오늘(한국 날짜) 유료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 자정에 초기화돼요.`
+      : `오늘(UTC 날짜) 무료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 한국 시간 09:00에 초기화돼요.`,
   model_call: (f) => {
     if (f.error === "config") return "AI 요청이 거절됐어요. API 키·크레딧·권한·모델 이름을 확인하세요.";
     if (f.error === "quota") return "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.";

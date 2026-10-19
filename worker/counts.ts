@@ -78,7 +78,7 @@ export interface ExpressionCountOutcome {
  * 1. Drop the expressions the owner blocked (blocked_expressions, `npm run block`).
  * 2. INSERT OR IGNORE a `seen` hash per remaining expression; RETURNING gives a row only for a
  *    first claim.
- * 3. For the first claims, bump expression_counts (all-time) and expression_daily (KST day).
+ * 3. For the first claims, bump expression_counts (all-time) and expression_monthly (KST month).
  *
  * A sentence with a caution or contact info isn't counted at all (no `seen` claim, no
  * increments), so the same person's clean sentence later that day still counts. The prompt sets
@@ -132,10 +132,10 @@ export async function countExpressions(db: D1Database, c: ExpressionCountInput):
         .bind(key, c.result.direction, e.display, e.listable ? 1 : 0, c.now),
       db
         .prepare(
-          `INSERT INTO expression_daily (day, key, n) VALUES (?1, ?2, 1)
-           ON CONFLICT(day, key) DO UPDATE SET n = n + 1`,
+          `INSERT INTO expression_monthly (month, key, direction, n) VALUES (?1, ?2, ?3, 1)
+           ON CONFLICT(month, key) DO UPDATE SET n = n + 1`,
         )
-        .bind(c.day, key),
+        .bind(c.day.slice(0, 7), key, c.result.direction),
     ]),
   );
   return { ...outcome, counted: fresh.length };

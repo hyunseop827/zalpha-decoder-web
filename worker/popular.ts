@@ -1,4 +1,4 @@
-import { DAY_MS, daysBefore, kstDay, kstMonth, monthDays, previousMonth, utcDay } from "./day";
+import { daysBefore, kstDay, kstMonth, previousMonth, utcDay } from "./day";
 import { dailyCaps } from "./handle-decode";
 import { json } from "./http";
 import { log } from "./log";
@@ -6,7 +6,7 @@ import { DIRECTIONS, type Direction } from "./text";
 
 export const POPULAR_KEY = "popular.json";
 const TOP_N = 10;
-const DAILY_RETENTION_DAYS = 90; // this month and last month, and time to save last month's lists
+const DAILY_RETENTION_DAYS = 90; // expression_daily is no longer written (0006); this empties it
 const AI_DAILY_RETENTION_DAYS = 7;
 const PAID_DAILY_RETENTION_DAYS = 90;
 
@@ -32,18 +32,10 @@ export interface PopularPayload {
 
 const EMPTY: PopularPayload = { generated_at: null, lists: [] };
 
-/**
- * Cron (hourly): cleanup first, so a failing rebuild never keeps finished-day IP-derived rows
- * around; then last month's lists are saved if they aren't yet; then the lists are rebuilt.
- */
+/** Cron (hourly): cleanup first, so a failing rebuild never keeps finished-day IP-derived rows around. */
 export async function runCron(env: Env, now: Date): Promise<PopularPayload> {
   await cleanupExpired(env, now);
   await logUsage(env, now);
-  try {
-    await archiveLastMonth(env, now);
-  } catch (err) {
-    log("archive_error", { message: err instanceof Error ? err.message : String(err) });
-  }
   try {
     return await rebuildPopular(env, now);
   } catch (err) {
@@ -88,9 +80,9 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
 
 /**
  * Deletes rows whose time is up: per-person limit and dedupe rows from finished KST days,
- * expression_daily past 90 days, ai_daily past 7 days, paid_daily past 90 days. All-time
- * expression counts (expression_counts) are kept for good (owner decision 2026-10-19, replacing
- * "delete after 90 days unseen"), and so are blocks. Each statement runs on its own
+ * expression_daily past 90 days, ai_daily past 7 days, paid_daily past 90 days. Expression
+ * counts, all-time (expression_counts) and monthly (expression_monthly), are kept for good (owner
+ * decision 2026-10-19, replacing "delete after 90 days unseen"), and so are blocks. Each statement runs on its own
  * (not one batch, which is a single transaction) so one failure doesn't stop the rest.
  */
 export async function cleanupExpired(env: Env, now: Date): Promise<void> {
@@ -123,29 +115,28 @@ function minCount(env: Env): number {
  * per day). Expressions flagged unlistable (contact info in the term), those the owner blocked,
  * and those below POPULAR_MIN_COUNT are left out. Ties go to the most recently seen. Blocking
  * moves the expression_counts row away, so the blocked_expressions check only matters for a
- * count that raced the block and put a row back.
+ * count that raced the block and put a row back. The expression_monthly_rank index (month,
+ * direction, n) means only rows at or above POPULAR_MIN_COUNT are read.
  */
 async function topOfMonth(env: Env, direction: Direction, month: string) {
-  const { first, next } = monthDays(month);
   const { results } = await env.DB.prepare(
-    `SELECT d.key AS key, e.display AS text, SUM(d.n) AS count
-       FROM expression_daily d
-       JOIN expression_counts e ON e.key = d.key
-      WHERE d.day >= ?1 AND d.day < ?2 AND e.direction = ?3 AND e.listable = 1
-        AND d.key NOT IN (SELECT key FROM blocked_expressions)
-      GROUP BY d.key
-     HAVING count >= ?4
-      ORDER BY count DESC, MAX(e.last_seen) DESC
-      LIMIT ?5`,
+    `SELECT e.display AS text, m.n AS count
+       FROM expression_monthly m
+       JOIN expression_counts e ON e.key = m.key
+      WHERE m.month = ?1 AND m.direction = ?2 AND m.n >= ?3 AND e.listable = 1
+        AND m.key NOT IN (SELECT key FROM blocked_expressions)
+      ORDER BY m.n DESC, e.last_seen DESC
+      LIMIT ?4`,
   )
-    .bind(first, next, direction, minCount(env), TOP_N)
-    .all<{ key: string; text: string; count: number }>();
+    .bind(month, direction, minCount(env), TOP_N)
+    .all<PopularItem>();
   return results;
 }
 
 /**
  * This KST month's top 10 per language → KV popular.json (owner decision 2026-10-19). A language
  * with no entry yet this month (early on the 1st) shows last month's list, labeled with its month.
+ * Monthly counts are kept for good, so a past month's list can be rebuilt the same way.
  */
 export async function rebuildPopular(env: Env, now: Date): Promise<PopularPayload> {
   const month = kstMonth(now);
@@ -158,39 +149,13 @@ export async function rebuildPopular(env: Env, now: Date): Promise<PopularPayloa
       items = await topOfMonth(env, direction, shown);
       if (!items.length) shown = month;
     }
-    lists.push({ direction, month: shown, items: items.map(({ text, count }) => ({ text, count })) });
+    lists.push({ direction, month: shown, items });
   }
 
   const payload: PopularPayload = { generated_at: now.toISOString(), lists };
   await env.CACHE.put(POPULAR_KEY, JSON.stringify(payload));
   log("popular_rebuilt", { month, lists: lists.map((l) => ({ direction: l.direction, month: l.month, items: l.items.length })) });
   return payload;
-}
-
-/**
- * Saves the last finished KST month's lists to popular_monthly once (they are rebuilt from
- * expression_daily, which is deleted after 90 days). It waits an hour into the new month, so
- * counts written just before midnight are in. A month with no list is checked again each hour,
- * which costs two small queries.
- */
-export async function archiveLastMonth(env: Env, now: Date): Promise<void> {
-  const month = previousMonth(kstMonth(new Date(now.getTime() - DAY_MS / 24)));
-  const saved = await env.DB.prepare(`SELECT 1 FROM popular_monthly WHERE month = ?1 LIMIT 1`).bind(month).first();
-  if (saved) return;
-  const rows = [];
-  for (const direction of DIRECTIONS) {
-    const items = await topOfMonth(env, direction, month);
-    rows.push(...items.map((item, i) => ({ direction, rank: i + 1, ...item })));
-  }
-  if (!rows.length) return;
-  await env.DB.batch(
-    rows.map((r) =>
-      env.DB.prepare(
-        `INSERT OR IGNORE INTO popular_monthly (month, direction, rank, key, display, count) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-      ).bind(month, r.direction, r.rank, r.key, r.text, r.count),
-    ),
-  );
-  log("popular_archived", { month, items: rows.length });
 }
 
 /** GET /api/popular. A payload from before the monthly lists (no `lists`) reads as none yet. */

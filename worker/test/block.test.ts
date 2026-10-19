@@ -20,7 +20,7 @@ const NOW = new Date("2026-10-18T03:00:00Z"); // KST 2026-10-18 12:00
 const DAY = "2026-10-18";
 const T = Math.floor(NOW.getTime() / 1000);
 
-const TABLES = ["expression_counts", "expression_daily", "expression_seen", "blocked_expressions"];
+const TABLES = ["expression_counts", "expression_monthly", "expression_seen", "blocked_expressions"];
 
 beforeEach(async () => {
   await env.DB.batch(TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
@@ -110,7 +110,7 @@ describe("block and unblock", () => {
     expect(await table("blocked_expressions")).toEqual([]);
     const slaps = (await table("expression_counts")).find((r) => r.display === "slaps");
     expect(slaps).toEqual(expect.objectContaining({ total: 2, first_seen: T, last_seen: T, listable: 1 }));
-    // Its daily counts never left, so it is back with the counts it had.
+    // Its monthly counts never left, so it is back with the counts it had.
     expect(await popular()).toEqual(["fr:3", "slaps:2"]);
   });
 
