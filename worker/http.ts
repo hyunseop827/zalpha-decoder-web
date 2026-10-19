@@ -24,6 +24,7 @@ export type ErrorCode =
   | "quota_exhausted"
   | "model_busy"
   | "decode_failed"
+  | "storage_limit"
   | "internal";
 
 /** Error body: `{ error: { code, message } }`. The frontend maps `code` to user-facing Korean text. */
@@ -59,6 +60,16 @@ export async function readBodyLimited(request: Request, maxBytes: number): Promi
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(bytes);
+}
+
+/**
+ * True for the Workers Free plan's daily storage limits, which reset at 00:00 UTC (09:00 KST):
+ * D1 "Your account has exceeded D1's free tier daily row read limit." (or row write; enforced
+ * since 2026-09-01) and KV "KV get() limit exceeded for the day." (or put/delete/list).
+ */
+export function isStorageLimitError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /exceeded D1's free tier daily|limit exceeded for the day/i.test(message);
 }
 
 /** Hostnames of the ALLOWED_ORIGINS list ("https://a.example, https://b.example" → ["a.example", "b.example"]). */

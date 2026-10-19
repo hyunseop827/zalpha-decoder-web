@@ -6,6 +6,8 @@ type Fields = Record<string, unknown>;
  */
 const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
   unhandled: () => "처리하지 못한 오류예요. 사용자는 500(internal)을 받았어요.",
+  storage_limit: () =>
+    "D1·KV 무료 플랜의 하루 한도를 넘었어요. 한국 시간 09:00(UTC 자정)에 풀려요. 사용자는 503(storage_limit)을 받았어요.",
   count_error: () => "표현 집계에 실패했어요. 디코드 응답은 정상이에요.",
   store_error: () => "번역 결과를 캐시에 저장하지 못했어요. 같은 문장이 다시 오면 AI를 다시 불러요.",
   cleanup_error: (f) => `지난 데이터(${f.table})를 지우지 못했어요. 다음 정각에 다시 해요.`,

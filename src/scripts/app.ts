@@ -64,6 +64,7 @@ const ERRORS: Record<string, string> = {
   quota_exhausted: "오늘 무료 처리량을 모두 썼어요. 한국 시간 오전 9시에 다시 열려요.",
   model_busy: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.",
   decode_failed: "이 문장은 디코드하지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.",
+  storage_limit: "오늘 서버 사용 한도에 닿았어요. 한국 시간 오전 9시에 다시 열려요.",
   network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
 };
 const GENERIC_ERROR = "문제가 생겼어요. 잠시 후 다시 시도해 주세요.";

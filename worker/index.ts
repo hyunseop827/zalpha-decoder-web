@@ -1,5 +1,6 @@
+import { secondsUntilUtcMidnight } from "./day";
 import { handleDecode } from "./handle-decode";
-import { error } from "./http";
+import { error, isStorageLimitError } from "./http";
 import { log } from "./log";
 import { handlePopular, runCron } from "./popular";
 
@@ -19,7 +20,15 @@ export default {
       }
       return error("not_found", "Not found", 404);
     } catch (err) {
-      log("unhandled", { path: pathname, message: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      // A free-plan daily limit isn't a bug: say when it lifts instead of a bare 500.
+      if (isStorageLimitError(err)) {
+        log("storage_limit", { path: pathname, message });
+        return error("storage_limit", "The free plan's daily storage limit is reached", 503, {
+          "retry-after": String(secondsUntilUtcMidnight(new Date())),
+        });
+      }
+      log("unhandled", { path: pathname, message });
       return error("internal", "Internal error", 500);
     }
   },
