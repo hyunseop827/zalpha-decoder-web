@@ -67,8 +67,6 @@ beforeEach(async () => {
   await Promise.all(keys.map((k) => env.CACHE.delete(k.name)));
   await env.DB.batch(
     [
-      "term_counts",
-      "daily_counts",
       "rate_limits",
       "expression_counts",
       "expression_daily",
@@ -102,9 +100,6 @@ describe("POST /api/decode", () => {
     const e = await expressions();
     expect(e.counts).toEqual([{ display: "it's giving", direction: "en-ko", total: 1, listable: 1 }]);
     expect(e.daily).toEqual([{ day: "2026-10-18", display: "it's giving", n: 1 }]);
-    // Whole sentences are no longer counted.
-    expect(await rows("term_counts")).toEqual([]);
-    expect(await rows("daily_counts")).toEqual([]);
   });
 
   it("counts a hit from another person only with a valid token", async () => {
