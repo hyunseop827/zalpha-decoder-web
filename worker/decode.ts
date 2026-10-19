@@ -102,7 +102,7 @@ export async function runDecode(
         message: message.slice(0, 300),
       });
       lastError = new DecodeFailedError(message, kind);
-      if (kind === "quota") break;
+      if (kind === "quota" || kind === "config") break;
     }
   }
   throw lastError ?? new DecodeFailedError("no attempts made", "unavailable");

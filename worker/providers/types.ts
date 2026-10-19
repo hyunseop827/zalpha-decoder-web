@@ -26,11 +26,15 @@ export interface ModelAdapter {
   generate(request: ModelRequest): Promise<ModelReply>;
 }
 
-/** `quota` = provider says the daily/free allocation is used up; retrying won't help. */
+/**
+ * `quota` = provider says the daily/free allocation is used up; retrying won't help.
+ * `config` = the provider rejected the request itself (bad key, no permission, no credit, unknown
+ * model); every call fails the same way until the deployment is fixed, so it isn't retried either.
+ */
 export class ProviderError extends Error {
   constructor(
     message: string,
-    readonly kind: "quota" | "rate_limited" | "unavailable" | "bad_reply",
+    readonly kind: "quota" | "config" | "rate_limited" | "unavailable" | "bad_reply",
   ) {
     super(message);
     this.name = "ProviderError";

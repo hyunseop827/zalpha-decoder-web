@@ -520,15 +520,17 @@ describe("paid overflow", () => {
 
   // A rejected key, an outage or a 429 says nothing about the input: the answer is the one the
   // free side alone gives (as before the overflow), not "rephrase it".
-  const keyRejected = new ProviderError("401: invalid x-api-key", "unavailable");
-  const paidDown = new ProviderError("529: overloaded", "unavailable");
+  // A rejected key isn't retried: it would fail the same way and use a second paid slot.
+  const keyRejected = new ProviderError("401 invalid x-api-key", "config");
+  const paidDown = new ProviderError("529 overloaded", "unavailable");
   it.each([
-    ["free cap full", "paid key rejected", [], keyRejected, "daily_cap_reached", true],
-    ["free cap full", "paid model busy", [], new ProviderError("429: rate limited", "rate_limited"), "daily_cap_reached", true],
-    ["free quota used up", "paid model down", [new ProviderError("4006: daily free allocation", "quota")], paidDown, "quota_exhausted", false],
-    ["free model busy twice", "paid model down", [new ProviderError("3040: capacity", "rate_limited")], paidDown, "model_busy", false],
-    ["free replies invalid twice", "paid model down", ["not json"], paidDown, "decode_failed", false],
-  ] as const)("returns the free side's answer when %s and the %s", async (_, __, freeReplies, paidError, expected, refunded) => {
+    ["free cap full", "paid key rejected", [], keyRejected, 1, "daily_cap_reached", true],
+    ["free cap full", "paid model busy", [], new ProviderError("429 rate limited", "rate_limited"), 2, "daily_cap_reached", true],
+    ["free quota used up", "paid model down", [new ProviderError("4006: daily free allocation", "quota")], paidDown, 2, "quota_exhausted", false],
+    ["free quota used up", "paid key rejected", [new ProviderError("4006: daily free allocation", "quota")], keyRejected, 1, "quota_exhausted", false],
+    ["free model busy twice", "paid model down", [new ProviderError("3040: capacity", "rate_limited")], paidDown, 2, "model_busy", false],
+    ["free replies invalid twice", "paid model down", ["not json"], paidDown, 2, "decode_failed", false],
+  ] as const)("returns the free side's answer when %s and the %s", async (_, __, freeReplies, paidError, paidCalls, expected, refunded) => {
     if (!freeReplies.length) await fillFreeCap();
     const free = freeReplies.length ? new FakeAdapter([...freeReplies]) : unused();
     const paid = haiku([paidError]);
@@ -540,8 +542,8 @@ describe("paid overflow", () => {
       expect(res.status).toBe(503);
       expect(res.headers.get("retry-after")).toBe(String(21 * 3600)); // the free cap, UTC midnight
     }
-    expect(paid.calls).toBe(2); // the paid cap still had room for the retry
-    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+    expect(paid.calls).toBe(paidCalls); // the paid cap still had room for a retry
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: paidCalls }]);
     const limits = (await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results;
     expect(limits).toEqual([{ n: refunded ? 0 : 1 }]);
     expect(events.filter((e) => e.event === "decode")).toEqual([

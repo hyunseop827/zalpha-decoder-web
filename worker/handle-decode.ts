@@ -240,7 +240,8 @@ export async function handleDecode(
     // The caps and outages aren't this person's fault. Give the slot back when the free model was
     // never called (cap full) and the paid model wasn't called or never got through, as before
     // the overflow existed.
-    const paidOutage = paidFailed === "unavailable" || paidFailed === "rate_limited" || paidFailed === "quota";
+    const paidOutage =
+      paidFailed === "unavailable" || paidFailed === "rate_limited" || paidFailed === "quota" || paidFailed === "config";
     if (!freeCalled && (!fallback || paidOutage)) await refundDailyLimit(env.DB, day, ipHash);
     log("decode", {
       key: countKey,
