@@ -17,7 +17,7 @@
 
 - [x] 마이그레이션 `0002`(표현 집계 테이블)를 원격 D1에 적용했다(2026-10-19). push 전에 해야 한다.
 - [x] 마이그레이션 `0003`(유료 보충 집계 `paid_daily`)을 원격 D1에 적용했다(2026-10-19). 이제 push하면 된다.
-- [ ] 로컬 `.dev.vars`의 테스트용 `ANTHROPIC_API_KEY` 줄을 지우고, Anthropic Console에서 그 테스트 키도 지운다. 유료 보충은 로컬에서 꺼 두었다(`MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`).
+- [x] 로컬 `.dev.vars`의 테스트용 `ANTHROPIC_API_KEY` 줄을 지우고, Anthropic Console에서 그 테스트 키도 지웠다(2026-10-19, 소유자). 유료 보충은 로컬에서 꺼 두었다(`MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`).
 - [x] 테스트 데이터를 비웠다(2026-10-19, 소유자 승인). 원격 D1의 `term_counts` 19행, `daily_counts` 19행, `rate_limits` 2행, KV 키 20개(예전 번역 캐시 19개 + `popular.json`)를 지웠다. 표현 집계 테이블은 비어 있었다.
 - [x] 예전 문장 집계 테이블(`term_counts`, `daily_counts`)을 지우는 마이그레이션 `0004`를 만들고 원격 D1에 적용했다(2026-10-19, 소유자 승인). 지우기 직전 두 테이블은 0행이었다. 테스트도 두 테이블을 더는 다루지 않는다.
 
@@ -46,7 +46,7 @@
 
 ### 배포와 운영
 - [ ] `expression_daily` 테이블을 지운다. `0006`부터 새 코드는 쓰지 않는다(월별 횟수는 `expression_monthly`, 이전 버전이 쓴 것은 트리거가 옮긴다). README의 "추가 먼저, 삭제는 나중" 규칙대로 push 두 번으로 나눈다. ① `cleanupExpired`의 `expression_daily` 단계와 그 테스트를 빼고 배포한다. ② 그다음 push에서 `DROP TABLE expression_daily` 마이그레이션을 넣는다(트리거도 함께 지워진다). 이전 버전으로 되돌릴 일이 없다고 판단한 뒤에 한다.
-- [ ] Workers Builds 배포 명령에 D1 마이그레이션 적용을 넣는다: `npx wrangler d1 migrations apply zalpha-decoder --remote && npx wrangler deploy`. README의 설정 표는 바꿨다(2026-10-19). 대시보드 설정은 소유자가 바꾼다. 바꾼 뒤 첫 빌드 로그에 `No migrations to apply`가 나오면 빌드 토큰에 D1 권한이 있는 것이다.
+- [x] Workers Builds 배포 명령에 D1 마이그레이션 적용을 넣었다: `npx wrangler d1 migrations apply zalpha-decoder --remote && npx wrangler deploy`(2026-10-19, 소유자). 첫 push에서 `0005`·`0006`이 배포 전에 자동으로 적용되는 것을 확인했다(빌드 토큰에 D1 권한 있음).
 - [ ] README에 D1 Time Travel(7일) 복구 방법을 적는다.
 - [ ] 롤백은 대시보드에서 이전 버전으로 되돌린 뒤 `git revert`도 해야 다음 push에서 다시 배포되지 않는다. 이 내용을 README에 적는다.
 - [ ] 빌드할 때 `PUBLIC_TURNSTILE_SITE_KEY`가 비어 있으면 빌드를 실패시킨다(테스트 키가 실수로 배포되는 것을 막는다).
@@ -84,8 +84,8 @@
 - [x] **1단계: 무료 모델(Gemma 4 26B) + 프롬프트 개선.** 프롬프트 v5(2026-10-19): 이모지 금지, 근거 없는 사람·방송·연도 유래 금지, 약어 풀이 추측 금지, `lowkey`/`은근` 같은 완화 표현 유지, ko-en에서 주어 통일, 예스러운 격식 영어 금지, `exact_match` 엄격화. 샘플 20개 블라인드 심사: 종합 3.51 → 3.54, 2점 이하 18 → 14, 이모지 12 → 0. 무료 모델의 한계는 지시보다 지식(밈 어휘)에 있어서, 큰 개선은 RAG나 Claude로만 가능하다.
 - [x] **2단계: 무료 우선 + Claude Haiku 보충** (구현 2026-10-19). 무료 한도(하루 400건)가 차거나, 무료 할당이 바닥나거나, 무료 모델이 두 번 다 실패하면 Haiku로 1번(+재시도 1번) 넘긴다. 하루 보충 한도 `PAID_DAILY_LIMIT=100`(한국 날짜 기준, 하루 총합 목표 500건). 최악 비용은 하루 약 $0.034다.
   - [x] 배포 전에 마이그레이션 `0003`을 원격 D1에 적용했다(2026-10-19).
-  - [ ] Cloudflare 비밀값 `ANTHROPIC_API_KEY`가 **만료 없는 유효한 키**인지 확인한다. 키가 잘못되면 보충만 조용히 꺼진다(요청당 유료 슬롯 1개를 쓰고 하루 약 100건 뒤 멈춘다. `decode` 로그에 `fallback_failed: "config"`).
-  - [ ] Anthropic 크레딧(200달러) 만료일을 확인한다.
+  - [x] Cloudflare 비밀값 `ANTHROPIC_API_KEY`가 **만료 없는 유효한 키**인지 확인했다(2026-10-19, 소유자). 키가 잘못되면 보충만 조용히 꺼진다(요청당 유료 슬롯 1개를 쓰고 하루 약 100건 뒤 멈춘다. `decode` 로그에 `fallback_failed: "config"`).
+  - [x] Anthropic 크레딧(200달러) 만료일을 확인했다(2026-10-19, 소유자: "키 관련은 다 했다").
   - [x] 남은 P2(2026-10-19 리뷰, 같은 날 고침: 4xx 거절은 `config` 오류로 재시도하지 않고, 응답은 `messages.create`로 받아 `parseModelOutput`이 검사한다): 401·403·크레딧 부족 같은 인증·결제 오류도 재시도해서 유료 슬롯 2개를 쓴다. 별도 오류 종류로 나눠 재시도를 막는다. `messages.parse`가 Anthropic이 강제하지 않는 길이 제한에서 예외를 내면 "unavailable"로 기록되고 피드백 없이 재시도된다. `messages.create` + 우리 검증으로 바꾼다.
 - [ ] **3단계: 정식 공개나 품질 불만이 생기면 Claude로 전체 전환.** `MODEL_PROVIDER=anthropic`, 품질 우선이면 Sonnet 5.5(1건 약 $0.0053), 비용 우선이면 Haiku 5.5(약 $0.00034). 이때 RAG 슬랭 사전을 붙인다.
 - 전환 기준(제안): 하루 새 번역 300건 이상인 날이 일주일에 며칠씩 생기면 보충 한도를 늘리고, 정식 공개나 반복되는 "번역이 이상하다" 피드백이 있으면 3단계로 간다.
