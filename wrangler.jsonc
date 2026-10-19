@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "zalpha-decoder-api",
+  "name": "zalpha-decoder-web",
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -53,7 +53,7 @@
     // Haiku 5.5). "0" turns the overflow off.
     "PAID_DAILY_LIMIT": "100",
     "POPULAR_MIN_COUNT": "3",
-    "ALLOWED_ORIGINS": "https://zalpha-decoder-api.hs827.workers.dev",
+    "ALLOWED_ORIGINS": "https://zalpha-decoder-web.hs827.workers.dev",
     "DEBUG_META": "0"
   },
 

@@ -25,7 +25,7 @@ package.json      설치 목록과 명령 (dev, check, deploy …)
 
 한 저장소, 한 `package.json`이다. 사이트(`src/`)와 서버(`worker/`)가 같은 설치를 쓰고, 방향 감지 코드(`worker/text.ts`)는 사이트에서도 그대로 가져다 쓴다.
 
-사이트와 API는 하나의 Worker(`zalpha-decoder-api`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `dist/`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
+사이트와 API는 하나의 Worker(`zalpha-decoder-web`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `dist/`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
 
 ```
 POST /api/decode
@@ -293,7 +293,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 | `MODEL_FALLBACK` | `anthropic` | 무료 모델이 답하지 못할 때 넘길 유료 모델. `anthropic`(`ANTHROPIC_MODEL`)만 받고, 빈 값이면 끈다. 로컬(`.dev.vars.example`)은 빈 값 |
 | `PAID_DAILY_LIMIT` | `100` | 모든 사람을 합친 한국 날짜 하루 유료 모델 호출 수(재시도 포함). `0`이면 유료 보충을 끈다. 로컬은 `0` |
 | `POPULAR_MIN_COUNT` | `3` | 인기 목록에 오르는 최소 7일 합계 |
-| `ALLOWED_ORIGINS` | `https://zalpha-decoder-api.hs827.workers.dev` | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다. 로컬은 `.dev.vars`에서 빈 값으로 덮어써 끈다 |
+| `ALLOWED_ORIGINS` | `https://zalpha-decoder-web.hs827.workers.dev` | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다. 로컬은 `.dev.vars`에서 빈 값으로 덮어써 끈다 |
 | `DEBUG_META` | `0` | `1`이면 응답에 provider·model·토큰·neurons를 넣는다 |
 | `TURNSTILE_SECRET_KEY` | 시크릿 | Turnstile 비밀 키 |
 | `IP_HASH_SECRET` | 시크릿 | 일일 제한 해시와 표현 중복 확인 표시에 쓰는 HMAC 키 |
@@ -323,7 +323,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 
 ### Workers Builds 연결 (처음 한 번)
 
-대시보드 → Workers & Pages → `zalpha-decoder-api` → Settings → Build에서 GitHub 저장소를 연결하고 아래처럼 설정한다. Worker 이름은 `wrangler.jsonc`의 `name`(`zalpha-decoder-api`)과 같아야 한다.
+대시보드 → Workers & Pages → `zalpha-decoder-web` → Settings → Build에서 GitHub 저장소를 연결하고 아래처럼 설정한다. Worker 이름은 `wrangler.jsonc`의 `name`(`zalpha-decoder-web`)과 같아야 한다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -381,11 +381,11 @@ npx wrangler d1 migrations apply zalpha-decoder --remote
    npx wrangler d1 migrations apply zalpha-decoder --remote
    ```
 
-3. Turnstile 위젯: Cloudflare 대시보드 → Turnstile → 위젯 추가. 호스트 이름에는 `zalpha-decoder-api.<계정 서브도메인>.workers.dev`와, 정해지면 정식 도메인을 넣는다. 모드는 Managed.
+3. Turnstile 위젯: Cloudflare 대시보드 → Turnstile → 위젯 추가. 호스트 이름에는 `zalpha-decoder-web.<계정 서브도메인>.workers.dev`와, 정해지면 정식 도메인을 넣는다. 모드는 Managed.
    - 사이트 키 → Workers Builds의 Build variables `PUBLIC_TURNSTILE_SITE_KEY` (수동 배포라면 `.env`)
    - 비밀 키 → `npx wrangler secret put TURNSTILE_SECRET_KEY`
 4. IP 해시 키(일일 제한과 표현 중복 확인에 쓴다): `openssl rand -base64 32`로 만든 값을 `npx wrangler secret put IP_HASH_SECRET`에 넣는다.
-5. `wrangler.jsonc`의 `ALLOWED_ORIGINS`에 배포 주소(예: `https://zalpha-decoder-api.<계정 서브도메인>.workers.dev`)를 넣는다.
+5. `wrangler.jsonc`의 `ALLOWED_ORIGINS`에 배포 주소(예: `https://zalpha-decoder-web.<계정 서브도메인>.workers.dev`)를 넣는다.
 6. 위의 "Workers Builds 연결"을 한다.
 
 ### 수동 배포 (Workers Builds 없이)

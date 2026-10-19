@@ -33,7 +33,7 @@
   3. `wrangler.jsonc`에 `routes`(custom_domain) 추가 후 push
   4. Build variables에 `SITE_URL` 설정 후 다시 빌드
   5. workers.dev 주소 정리
-- [ ] Worker 이름(`zalpha-decoder-api`)은 바꾸지 않는다. 바꾸면 비밀값과 빌드 연결이 새 Worker로 넘어가지 않는다.
+- [x] Worker 이름을 `zalpha-decoder-api`에서 `zalpha-decoder-web`으로 바꿨다(2026-10-19, 대시보드에서 이름 변경). 비밀값·바인딩·빌드 연결은 그대로 넘어왔다. 주소는 `https://zalpha-decoder-web.hs827.workers.dev`다. `wrangler.jsonc`의 `name`과 `ALLOWED_ORIGINS`, Turnstile 호스트 이름을 새 주소에 맞췄다.
 - [ ] 도메인이 생기면 무료 WAF 요청 제한 규칙 1개를 `/api/*`에 건다. 대량 요청으로 하루 무료 요청 10만 건이 바닥나는 것을 막는 사실상 유일한 방법이다.
 
 ### 모니터링
