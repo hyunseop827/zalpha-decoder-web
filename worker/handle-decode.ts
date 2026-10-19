@@ -1,7 +1,7 @@
 import { consumeDailyLimit, countExpressions, refundDailyLimit, reserveModelCall, reservePaidCall } from "./counts";
 import { kstDay, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "./day";
 import { DecodeFailedError, type DecodeRun, runDecode } from "./decode";
-import { error, json, originAllowed, readBodyLimited } from "./http";
+import { allowedHostnames, error, json, originAllowed, readBodyLimited } from "./http";
 import { dailyIpHash, inputKeys, ipIdentity } from "./keys";
 import { log } from "./log";
 import { type ModelAdapter, anthropicKey, createAdapter, createFallbackAdapter } from "./providers";
@@ -127,6 +127,8 @@ export async function handleDecode(
   const now = deps.now();
   const day = kstDay(now); // per-person limit, counts, dedupe
   const ip = request.headers.get("cf-connecting-ip");
+  // The page renders the widget with action "decode" (src/scripts/app.ts).
+  const turnstileExpected = { hostnames: allowedHostnames(env.ALLOWED_ORIGINS), action: "decode" };
   const person = ipIdentity(ip ?? "unknown");
   const { countKey, cacheKey } = await inputKeys(direction, normalized);
   const debug = env.DEBUG_META === "1";
@@ -159,7 +161,7 @@ export async function handleDecode(
   if (cached) {
     ctx.waitUntil(
       (async () => {
-        const human = await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip);
+        const human = await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip, turnstileExpected);
         if (human.ok) await recordCount(cached.result, "hit", human.reason);
         else log("count", { key: countKey, cache: "hit", counted: 0, turnstile: human.reason });
       })().catch((err) => log("count_error", { key: countKey, message: String(err) })),
@@ -178,7 +180,7 @@ export async function handleDecode(
     log("decode", { key: countKey, direction, cache: "miss", rejected: "paused" });
     return error("new_decodes_paused", "New decodes are paused; cached results are still served", 503);
   }
-  const human = await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip);
+  const human = await deps.verifyTurnstile(body.turnstileToken, env.TURNSTILE_SECRET_KEY, ip, turnstileExpected);
   if (!human.ok) {
     log("decode", { key: countKey, direction, cache: "miss", rejected: "turnstile", turnstile: human.reason });
     return error("turnstile_failed", "Turnstile verification failed", 403);

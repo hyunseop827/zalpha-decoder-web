@@ -61,6 +61,20 @@ export async function readBodyLimited(request: Request, maxBytes: number): Promi
   return new TextDecoder().decode(bytes);
 }
 
+/** Hostnames of the ALLOWED_ORIGINS list ("https://a.example, https://b.example" → ["a.example", "b.example"]). */
+export function allowedHostnames(allowed: string | undefined): string[] {
+  return (allowed ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .flatMap((origin) => {
+      try {
+        return origin ? [new URL(origin).hostname] : [];
+      } catch {
+        return [];
+      }
+    });
+}
+
 /** Browsers always send Origin on POST; when ALLOWED_ORIGINS is set, reject other sites. */
 export function originAllowed(request: Request, allowed: string | undefined): boolean {
   const list = (allowed ?? "")
