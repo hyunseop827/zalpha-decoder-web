@@ -187,7 +187,7 @@ Cron (매시 정각)     기한이 지난 행 삭제 → 무료·유료 호출 �
 | `free_quota` | Workers AI가 무료 할당을 다 썼다고 답할 때(`4006`) |
 | `free_failed` | 무료 모델이 두 번 다 실패할 때(검증 실패, 오류, 속도 제한) |
 
-- 유료 모델도 부르기 전에 `paid_daily`에서 1회를 먼저 잡는다(무료 상한과 같은 원자적 증가라 동시 요청이 와도 넘지 않는다). 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다. 결과 검증은 무료 모델과 같다.
+- 유료 모델도 부르기 전에 `paid_daily`에서 1회를 먼저 잡는다(무료 상한과 같은 원자적 증가라 동시 요청이 와도 넘지 않는다). 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다. 다만 키·크레딧·권한·모델 이름 문제로 요청 자체가 거절된 `config` 실패(408·409·429를 뺀 4xx)는 다시 불러도 같으므로 재시도하지 않는다. 결과 검증은 무료 모델과 같다.
 - 유료 결과도 같은 KV 캐시에 30일 저장되고, 캐시 항목의 `provider`·`model`에 실제로 답한 모델이 남는다. 캐시 적중은 어느 모델도 부르지 않는다. 1인 일일 제한과 표현 집계는 무료 결과와 똑같이 센다.
 - 넘기지 않는 경우: `MODEL_FALLBACK`이 `anthropic`이 아니거나, `ANTHROPIC_API_KEY`가 없거나, `PAID_DAILY_LIMIT`가 `0`일 때. 응답은 보충이 없을 때와 같다(`daily_cap_reached`, `quota_exhausted`, `decode_failed`, `model_busy`). `decode` 로그의 `paid`에 이유(`off`, `no_key`, `limit_0`)가 찍힌다.
 - 유료 상한까지 찼을 때: 무료 쪽이 상한이나 할당 때문에 닫혀 있으면 `daily_cap_reached`다. 무료 모델이 이 입력에서만 실패했다면 무료 쪽은 아직 열려 있으므로 `decode_failed`나 `model_busy`를 그대로 돌려준다. 로그의 `paid`는 `daily_cap`.
@@ -314,9 +314,9 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 
 1. 의존성 설치 (Workers Builds가 자동으로 `npm ci`)
 2. `npm run check`: Worker 타입 검사 → Worker 테스트 → `astro check` + 사이트 빌드
-3. 2번이 통과할 때만 `npx wrangler deploy`
+3. 2번이 통과할 때만 아직 적용하지 않은 D1 마이그레이션을 원격에 적용하고(`npx wrangler d1 migrations apply zalpha-decoder --remote`), 그것도 성공하면 `npx wrangler deploy`
 
-검사가 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
+검사나 마이그레이션 적용이 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
 
 push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run check`
 
@@ -334,6 +334,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 | Build variables | `NODE_VERSION` = `22`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL`, (검색 노출을 열 때) `PUBLIC_ALLOW_INDEXING` = `true` |
 
 - 연결하기 전에 push한 커밋은 빌드되지 않는다. 첫 빌드는 연결한 뒤의 첫 push 때 시작된다.
+- 이미 연결해 둔 프로젝트는 Deploy command를 대시보드에서 직접 바꿔야 한다(저장소에는 이 설정이 없다). 바꾼 뒤 첫 빌드 로그에 `No migrations to apply!`(또는 적용한 파일 이름)가 나오면 빌드 토큰이 D1에 접근할 수 있다는 뜻이다. 그 전까지는 마이그레이션을 push 전에 `npx wrangler d1 migrations apply zalpha-decoder --remote`로 직접 적용한다. 대시보드의 D1 콘솔에서 SQL을 직접 실행하면 `d1_migrations`에 기록되지 않으므로 대신 쓰지 않는다.
 - Deploy command는 `migrations/`에서 아직 적용하지 않은 파일을 원격 D1에 먼저 적용하고, 성공하면 배포한다. 적용할 것이 없으면 그대로 배포한다. 빌드 토큰(Settings → Build의 API token)에 D1 편집 권한이 없으면 이 단계에서 빌드가 실패하고, 사이트에는 이전 버전이 남는다.
 - 마이그레이션은 적용된 뒤 배포가 실패해도 되돌아가지 않는다. 그동안 이전 코드가 새 테이블 구조로 돌기 때문에, 마이그레이션은 추가만 하고(테이블·열 추가) 지우는 것은 새 코드가 더는 쓰지 않게 된 다음 배포의 별도 마이그레이션으로 한다(`0002`에서 추가, `0004`에서 삭제).
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
