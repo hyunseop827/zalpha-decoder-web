@@ -3,8 +3,9 @@
 영어 밈·슬랭·일상 문장을 한국어로, 한국어 유행어를 영어로 옮긴다. 결과는 항상 격식·캐주얼·밈 세 가지 표현이 한 번에 나오고, 문장에 들어 있는 표현의 뜻과 유래를 함께 보여준다. iOS 앱 [zalpha-decoder](https://github.com/hyunseop827/zalpha-decoder)의 웹 버전이다.
 
 - 언어: 영어 ↔ 한국어. 방향은 입력을 보고 자동으로 정하고, 토글로 바꿀 수 있다.
-- 로그인·히스토리·단어장은 없다. 서버에는 결과 캐시와 입력 횟수만 남는다.
+- 로그인·히스토리·단어장은 없다. 서버에는 결과 캐시, 표현별 횟수, 하루가 지나면 지우는 해시(일일 제한·중복 확인용)만 남는다.
 - 런타임 비용 0원을 목표로 Cloudflare 무료 플랜 안에서 돈다.
+- 지금은 링크로만 공유하는 베타라서 검색 엔진 노출을 막아 두었다([검색 노출](#검색-노출)).
 
 ## 구조
 
@@ -29,24 +30,61 @@ package.json      설치 목록과 명령 (dev, check, deploy …)
 ```
 POST /api/decode
   입력 정규화 → KV 캐시 조회
-    ├ 적중: 바로 응답. 카운트는 응답 뒤에, Turnstile 토큰이 유효할 때만 올린다.
-    └ 미스: Turnstile 검증 → D1 일일 제한(IP 해시당 30회) → 모델 호출(실패 시 1회 재시도)
-            → KV 저장(30일) + D1 카운트 → 응답
+    ├ 적중: 바로 응답. 표현 집계는 응답 뒤에, Turnstile 토큰이 유효할 때만 한다.
+    └ 미스: 일시 정지 확인(DAILY_LIMIT·GLOBAL_DAILY_LIMIT가 0이면 503)
+            → Turnstile 검증
+            → D1 1인 일일 제한(한국 날짜, 30회)
+            → D1 전체 일일 상한(UTC 날짜, 모델 호출 400회)
+            → 모델 호출(실패 시 1회 재시도. 재시도도 전체 상한에서 1회를 쓴다)
+            → KV 저장(30일) + D1 표현 집계 → 응답
 GET  /api/popular   KV의 popular.json
-Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날짜의 IP 해시 행 삭제
+Cron (매시 정각)     기한이 지난 행 삭제 → 최근 7일 상위 10개 표현 → popular.json
 ```
 
 | 저장소 | 키 / 테이블 | 내용 |
 | --- | --- | --- |
 | KV `CACHE` | `r:<프롬프트 버전>:<방향>:<해시>` | 결과 JSON, TTL 30일 |
 | KV `CACHE` | `popular.json` | 인기 목록 (Cron이 매시 갱신) |
-| D1 `DB` | `term_counts` | `count:<키>` — 입력별 누적 횟수, 처음 들어온 입력 문장, 인기 목록 노출 여부 |
-| D1 `DB` | `daily_counts` | `daily:<YYYY-MM-DD>:<키>` — UTC 날짜별 횟수 (90일 보관) |
-| D1 `DB` | `rate_limits` | 날짜별 IP 해시와 모델 호출 횟수 |
+| D1 `DB` | `expression_counts` | 키 `<방향>:<표현 해시>` — 표현별 누적 횟수, 처음 들어온 표현 표기, 인기 목록 노출 여부(`listable`) |
+| D1 `DB` | `expression_daily` | 한국 날짜별 표현 횟수 (90일 보관) |
+| D1 `DB` | `expression_seen` | 한국 날짜와 "이 사람이 오늘 이 표현을 이미 셌다"는 HMAC 하나. 그날이 끝나면 삭제 |
+| D1 `DB` | `rate_limits` | 한국 날짜별 IP 해시와 새 디코드 횟수. 그날이 끝나면 삭제 |
+| D1 `DB` | `ai_daily` | UTC 날짜별 전체 모델 호출 수 (7일 보관) |
+| D1 `DB` | `term_counts`, `daily_counts` | 예전 문장 단위 집계(`0001`). 이제 쓰지 않는다. 나중 마이그레이션에서 지운다 |
 
-카운트와 IP 제한을 KV가 아니라 D1에 두는 이유: KV 무료 플랜은 쓰기가 하루 1,000회라서, 요청마다 쓰면 하루 수백 건에서 막힌다. D1 무료 플랜은 하루 10만 행까지 쓸 수 있고 증가 연산이 원자적이다.
+집계와 제한을 KV가 아니라 D1에 두는 이유: KV 무료 플랜은 쓰기가 하루 1,000회라서, 요청마다 쓰면 하루 수백 건에서 막힌다. D1 무료 플랜은 하루 10만 행까지 쓸 수 있고 증가 연산이 원자적이다.
 
-키의 `<해시>`는 정규화한 입력의 SHA-256 앞 128비트다. 정규화는 소문자화, 전각 영문 변환, 아포스트로피 제거(`it's` → `its`), 나머지 문장부호를 공백으로, 3번 이상 반복된 글자를 2번으로(`ㅋㅋㅋㅋ` → `ㅋㅋ`), 공백 정리 순서로 한다. 이모지는 뜻이 달라지므로 남긴다.
+### 하루의 기준
+
+시계를 일부러 두 개 쓴다.
+
+- 한국 날짜(한국 시간 자정에 바뀜): 1인 일일 제한, 표현 집계와 중복 확인, 인기 목록의 7일 범위, Cron의 행 삭제. 사용자가 휴대폰에서 보는 "오늘"과 맞춘다.
+- UTC 날짜(한국 시간 오전 9시에 바뀜): 전체 일일 상한(`ai_daily`). Workers AI 무료 할당이 UTC 00:00에 초기화되기 때문이다.
+
+### 입력 정규화
+
+캐시 키의 `<해시>`는 정규화한 입력의 SHA-256 앞 128비트다. 표현 키도 같은 정규화를 표현에 적용해서 만든다. 사소하게 다른 표기는 하나로 모으고, 뜻이 다른 입력은 섞이지 않게 한다.
+
+- 합치는 것: 대소문자, 전각 영문, 둥근 아포스트로피(`’` → `'`), 따옴표 역할의 아포스트로피(`'no cap'`)와 문장부호(`. , ! ? … ~`, 따옴표)를 공백으로, 글자 사이 하이픈을 공백으로(`low-key` → `low key`), 3번 이상 반복된 글자를 2번으로(`ㅋㅋㅋㅋ` → `ㅋㅋ`, `soooo` → `soo`), 공백 정리.
+- 남기는 것: 숫자는 쓴 그대로(`1000`과 `100`, `1.5`와 `15`는 다르다), 단어 안의 아포스트로피(`he'll`과 `hell`은 다르다), 이모티콘 기호(`:)`와 `:(`, `<3`과 `</3`), 이모지(`💀`가 있고 없고는 다르다).
+
+정규화 규칙을 바꾸면 같은 입력이 다른 키가 되므로 `PROMPT_VERSION`을 올린다([모델](#모델)). 표현 키에는 프롬프트 버전이 들어가지 않아서, 정규화가 바뀌면 같은 표현이 새 키로 따로 세어질 수 있다.
+
+### 인기 목록: 표현 단위 집계
+
+인기 목록은 입력 문장이 아니라 표현을 센다. 표현은 모델이 결과의 `terms`로 뽑아 준 것(`no cap`, `it's giving` 등)이다. 문장이 달라도 표현이 쓰이는 맥락은 같으므로, 같은 표현이면 한 행으로 모인다.
+
+- 한 사람은 한 표현을 한국 날짜 하루에 1번만 올린다. 같은 문장을 여러 번 넣거나, 같은 표현이 든 다른 문장을 넣어도 그날은 1번이다. 그래서 `count`는 "최근 7일 동안 그 표현을 찾은 사람 수를 날짜별로 더한 값"이다.
+- 한 사람의 기준: IPv4는 주소 그대로, IPv6는 앞 64비트(`/64`). 집이나 휴대폰 회선은 보통 `/64` 하나를 통째로 받고 그 안에서 주소를 바꾸기 때문이다.
+- 중복 확인은 `expression_seen`에 `HMAC(IP_HASH_SECRET, 한국 날짜|사람|표현 키)` 하나만 넣어서 한다. `INSERT OR IGNORE`로 처음 넣을 때만 횟수를 올린다. IP 원문도, IP 해시와 표현 키의 짝도 남지 않고, 그날이 끝난 뒤 첫 Cron에 지운다.
+- 스펙과 다른 점(의도한 것): 원래 설계는 IP에서 나온 값을 일일 제한에만 쓰는 것이었다. 한 사람이 같은 표현을 되풀이해서 순위를 올리지 못하게 하려고 중복 확인에도 쓰기로 했다(소유자 결정, 2026-10-19, A안).
+- 세지 않는 문장: 결과에 `caution`이 붙은 문장(프롬프트는 욕설이 있으면 `caution`을 붙이게 한다), 입력이 연락처처럼 보이는 문장. 이때는 중복 확인 표시도 남기지 않으므로, 같은 사람이 그날 다른 깨끗한 문장으로 같은 표현을 찾으면 센다. 표현 하나가 문장 하나 때문에 목록에서 사라지지 않게, 문장 쪽 이유로는 `listable`을 내리지 않는다.
+- 목록에서 영구히 빠지는 표현: 표현 자체가 연락처처럼 보일 때, 그리고 사람이 직접 내렸을 때(`listable = 0`).
+- 집계는 Turnstile을 통과한 요청만 한다. 캐시 적중도 토큰이 유효할 때만 센다.
+- 매시 Cron이 최근 7일(한국 날짜, 오늘 포함) 합계로 상위 10개를 고른다. 합계가 `POPULAR_MIN_COUNT`(기본 3)보다 적은 표현은 빠지고, 동점이면 최근에 찾은 표현이 앞에 온다.
+- 화면에서 항목을 누르면 그 표현을 바로 디코드한다. 디코드하는 동안에는 눌러도 반응하지 않는다. 화면이 넓으면 두 열로 보여 준다.
+
+연락처로 보는 것(`looksLikeContactInfo`): 이메일(그대로 쓴 것과 `(at)`, `[dot]`, `골뱅이`, `닷`처럼 풀어 쓴 것), URL, 도메인(`.com`, `.kr`, `.io` 등), 3자 이상 `@아이디`, 숫자 8자리 이상이 이어진 것(공백이나 `- . _ / ( )`로 나뉘어 있어도, `+82 10 1234 5678` 등). 슬랭에 나오는 짧은 숫자(`6 7`, `24/7`, `2024년`)는 걸리지 않는다.
 
 ## API
 
@@ -58,7 +96,7 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 
 - `text`: 1~200자.
 - `direction`: `"auto"`(기본), `"en-ko"`, `"ko-en"`.
-- `turnstileToken`: 캐시 미스일 때 필수. 캐시 적중일 때는 없어도 결과를 주지만 카운트하지 않는다.
+- `turnstileToken`: 캐시 미스일 때 필수. 캐시 적중일 때는 없어도 결과를 주지만 집계하지 않는다.
 
 ```json
 {
@@ -77,8 +115,9 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 - 응답 헤더 `x-cache: HIT | MISS`.
 - `why`·`meaning`·`origin`·`caution`은 읽는 사람의 언어(en-ko면 한국어, ko-en이면 영어)로 쓴다.
 - `meme.exact_match`가 `false`면 화면에 "딱 맞는 밈은 없어서 가장 가까운 유행 표현"이라고 표시한다.
+- `terms`의 표현이 인기 집계의 단위다([인기 목록](#인기-목록-표현-단위-집계)). 표현이 없는 결과는 집계에 들어가지 않는다.
 
-오류 응답은 `{ "error": { "code", "message" } }` 형식이다.
+오류 응답은 `{ "error": { "code", "message" } }` 형식이다. 캐시 미스는 일시 정지 → Turnstile → 1인 일일 제한 → 전체 일일 상한 순서로 확인한다.
 
 | 상태 | code | 뜻 |
 | --- | --- | --- |
@@ -86,8 +125,10 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 | 403 | `turnstile_failed` | 캐시 미스인데 Turnstile 검증 실패 |
 | 403 | `forbidden_origin` | `ALLOWED_ORIGINS`에 없는 출처 |
 | 413 | `payload_too_large` | 본문 8KB 초과 |
-| 429 | `daily_limit` | 오늘 새 디코드 횟수 초과. `retry-after`는 UTC 자정까지 남은 초 |
-| 502 | `decode_failed` | 모델 응답이 두 번 모두 검증 실패 |
+| 429 | `daily_limit` | 이 사람의 오늘(한국 날짜) 새 디코드 횟수 초과. `retry-after`는 한국 시간 자정까지 남은 초 |
+| 502 | `decode_failed` | 모델 응답이 검증에 실패하고, 재시도도 실패했거나 전체 상한 때문에 재시도하지 못함 |
+| 503 | `new_decodes_paused` | `DAILY_LIMIT` 또는 `GLOBAL_DAILY_LIMIT`가 `0`이라 새 디코드를 멈춤. 캐시 적중은 계속 응답한다 |
+| 503 | `daily_cap_reached` | 오늘(UTC 날짜) 전체 모델 호출이 `GLOBAL_DAILY_LIMIT`에 닿음. `retry-after`는 UTC 자정(한국 시간 오전 9시)까지 남은 초. 이 사람의 일일 제한 1회는 돌려준다 |
 | 503 | `quota_exhausted` | Workers AI 무료 처리량 소진 (재시도하지 않음) |
 | 503 | `model_busy` | 모델 쪽 속도 제한 |
 
@@ -97,18 +138,37 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 { "generated_at": "2026-10-18T06:00:00.000Z", "window_days": 7, "items": [{ "text": "no cap", "direction": "en-ko", "count": 12 }] }
 ```
 
+- `items[].text`는 입력 문장이 아니라 표현이다. 그 표현이 처음 들어왔을 때 모델이 쓴 표기 그대로다.
+- `count`는 최근 7일(한국 날짜, 오늘 포함) 동안 그 표현을 찾은 사람 수를 날짜별로 더한 값이다.
+
 ## 개인정보와 남용 방지
 
-- IP는 원문을 저장하지 않는다. `HMAC(IP_HASH_SECRET, 날짜 + IP)`로 만든 해시만 일일 제한에 쓴다. 해시가 날마다 바뀌어서 다른 날짜끼리 이어 볼 수 없고, 그날이 끝난 뒤 첫 Cron(최대 1시간 뒤)에 행을 지운다. 그래서 길어야 약 25시간 남는다.
+- IP는 원문을 저장하지 않는다. 한 사람은 IPv4 주소, 또는 IPv6 주소의 앞 64비트(`/64`)로 본다. 이 값은 HMAC 안에만 들어간다.
+  - 일일 제한: `HMAC(IP_HASH_SECRET, 한국 날짜|사람)` (`rate_limits`)
+  - 표현 중복 확인: `HMAC(IP_HASH_SECRET, 한국 날짜|사람|표현 키)` (`expression_seen`). IP에서 나온 값을 일일 제한 밖에서도 쓰는 것은 스펙과 다른 점이고, 의도한 것이다([인기 목록](#인기-목록-표현-단위-집계)).
+- 두 해시 모두 날짜가 들어가서 날마다 바뀌므로 다른 날짜끼리 이어 볼 수 없다. 그날(한국 날짜)이 끝난 뒤 첫 Cron에 행을 지우므로 길어야 약 25시간 남는다. Cron은 삭제를 인기 목록 갱신보다 먼저 하고 표마다 따로 실행해서, 다른 단계가 실패해도 지난 날짜의 행이 남지 않게 한다.
+- D1에는 입력 문장을 저장하지 않는다(예전 `term_counts`에 남은 문장은 그 테이블을 지울 때 함께 지워진다). 인기 집계에는 모델이 뽑은 표현만 남는다. 번역 결과는 KV에 30일 캐시되고, 그 키는 입력의 해시다.
 - 로그에는 입력 문장을 남기지 않는다. 입력은 키 해시로만 식별한다.
-- 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다.
-- 인기 목록에서 빠지는 입력: 모델이 `caution`을 단 입력, 이메일·URL·전화번호처럼 보이는 입력, 최근 7일 합계가 `POPULAR_MIN_COUNT`(기본 3)보다 적은 입력. 카운트는 Turnstile을 통과한 요청만 올라가서, 스크립트로 목록을 밀어 올리기 어렵다.
+- 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다. 전체 일일 상한(기본 400회)은 모든 사람의 모델 호출을 합해서 센다. 상한에 걸린 요청은 그 사람의 제한 횟수를 깎지 않는다.
+- `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 캐시 적중과 인기 목록은 계속 나간다. 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 멈추려면 `wrangler.jsonc`도 고친다.
+- 집계는 Turnstile을 통과한 요청만 하고 한 사람이 한 표현을 하루 1번만 올리므로, 스크립트나 반복 입력으로 목록을 밀어 올리기 어렵다. `caution`이 붙은 문장과 연락처처럼 보이는 문장은 집계하지 않는다.
 - 정적 페이지는 엄격한 CSP를 쓴다(`public/_headers`). 인라인 스크립트와 스타일이 없어서 `'unsafe-inline'`이 필요 없다. 외부 출처는 Turnstile(`challenges.cloudflare.com`) 하나뿐이고, 입력창에 처음 포커스할 때 불러온다.
+
+## 검색 노출
+
+지금은 링크로만 공유하는 베타라서 검색 엔진이 사이트를 색인하지 않게 막아 둔다. 빌드할 때 `PUBLIC_ALLOW_INDEXING`(`src/indexing.ts`)을 보고 정한다.
+
+- 막을 때(기본): 모든 페이지에 `<meta name="robots" content="noindex, nofollow">`.
+- 허용할 때(`true`): robots 메타 없음.
+- `robots.txt`는 두 경우 모두 `Allow: /`와 `Disallow: /api/`다. 페이지까지 막으면 검색엔진이 `noindex` 태그를 읽지 못해서, 링크가 공유된 주소가 내용 없이 검색에 뜰 수 있기 때문이다.
+- `robots.txt`는 `public/`의 고정 파일이 아니라 `src/pages/robots.txt.ts`가 빌드 때 만든다.
+- 막아 둔 동안에는 Lighthouse SEO 점수가 떨어진다. 색인 차단 여부 항목(`is-crawlable`)이 감점되기 때문이고, 의도한 것이다.
+- 공개할 때: Workers Builds의 Build variables에 `PUBLIC_ALLOW_INDEXING` = `true`를 넣고 다시 빌드한다.
 
 ## 모델
 
 - 기본값: Workers AI `@cf/google/gemma-4-26b-a4b-it`. 이 작업에는 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
-- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식을 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다.
+- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v4다. v4는 정규화만 바꿨고 프롬프트는 v3와 같다. 아래 실측과 샘플은 v3로 만들었지만 그대로 참고할 수 있다.
 - 검증: zod 스키마에 더해, 세 표현과 `why`가 대상 언어로 쓰였는지 검사한다. 실패하면 문제점을 붙여 한 번 더 부른다. `terms`는 실패로 치지 않고 걸러낸다(중복, 원문에 없는 표현, 다른 언어로 쓴 설명).
 - Anthropic으로 바꾸기: `wrangler.jsonc`의 `MODEL_PROVIDER`를 `"anthropic"`으로 바꾸고 `npx wrangler secret put ANTHROPIC_API_KEY`. 모델은 `ANTHROPIC_MODEL`(기본 `claude-haiku-5-5`, 입력 $0.10 / 출력 $0.50 per MTok)이고, 시스템 프롬프트는 프롬프트 캐시를 쓴다. 호출당 비용은 약 $0.00015~0.0004로 **추정**한다(입력 약 2,000·출력 약 250토큰 기준. 낮은 쪽은 시스템 프롬프트가 캐시에서 읽힐 때다. 아직 실측하지 않음). 유료 API이므로 켜기 전에 비용을 확인한다.
 
@@ -128,13 +188,15 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 
 이 숫자는 캐시 미스(새 입력) 기준이다. 캐시 적중은 neurons를 쓰지 않으므로, 같은 표현을 여러 사람이 찾을수록 하루에 처리하는 요청 수는 늘어난다. 무료 할당은 UTC 00:00(한국 시간 오전 9시)에 초기화된다. 무료 플랜에서 할당을 다 쓰면 추가 과금 없이 `quota_exhausted`가 나간다. 유료 플랜(Workers Paid)에서는 넘는 만큼 과금되므로 주의한다.
 
+이 실측을 바탕으로 전체 일일 상한 `GLOBAL_DAILY_LIMIT`를 400회(UTC 날짜, 재시도 포함)로 둔다. 상한에 닿으면 모델을 부르지 않고 `daily_cap_reached`를 돌려준다. 400은 평균 기준(약 440건)보다 낮지만 최악 기준(약 390건)보다는 높아서, 응답이 길게 나오는 날에는 상한 전에 `quota_exhausted`가 먼저 날 수 있다.
+
 다른 무료 한도와 비교:
 
 | 한도 (무료 플랜) | 이 서비스의 사용량 | 여유 |
 | --- | --- | --- |
-| Workers AI 10,000 neurons/일 | 미스 1건당 약 22.6 | **병목**, 약 440 미스/일 |
+| Workers AI 10,000 neurons/일 | 미스 1건당 약 22.6 | **병목**, 약 440 미스/일 (`GLOBAL_DAILY_LIMIT` 400으로 묶음) |
 | KV 쓰기 1,000/일 | 미스 1건당 1 + Cron 24/일 | 약 970 미스/일 |
-| D1 쓰기 100,000행/일 | 요청 1건당 약 3행 | 약 3만 요청/일 |
+| D1 쓰기 100,000행/일 | 미스는 제한 2행, 그리고 요청마다 처음 세는 표현 1개당 3행(표현은 최대 5개, 이미 센 표현은 0행) | 최악(표현 5개 모두 처음) 약 6천 요청/일 |
 | Workers 요청 100,000/일 | `/api/*`만 셈 | 약 10만 요청/일 |
 
 ## 샘플 결과 (20개)
@@ -176,16 +238,17 @@ Cron (매시 정각)     최근 7일 상위 10개 → popular.json, 지난 날�
 npm ci
 cp .dev.vars.example .dev.vars   # Turnstile 테스트 키, 로컬 제한 완화, DEBUG_META=1
 npx wrangler login
-npm run db:migrate:local
+npm run db:migrate:local         # 아직 적용하지 않은 마이그레이션(0002 등)만 적용한다
 npm run dev                      # 사이트를 빌드하고 http://localhost:8787 에서 사이트 + API 실행
 ```
 
 - 화면을 고치면서 바로 보려면, `npm run dev`를 띄운 채로 다른 터미널에서 `npm run dev:web`을 실행한다(http://localhost:4321, `/api`는 8787로 프록시). 이 개발 서버에는 `_headers`(CSP)가 적용되지 않는다. CSP까지 확인하려면 8787에서 본다.
 - 로컬에서는 Cloudflare가 공개한 Turnstile 테스트 키를 쓴다. 사이트 키는 `1x00000000000000000000AA`, 비밀 키는 `.dev.vars.example`에 있고, 둘 다 항상 통과한다.
-- Cron을 직접 실행: `curl http://localhost:8787/cdn-cgi/handler/scheduled`
+- Cron을 직접 실행(기한이 지난 행 삭제 → `popular.json` 갱신): `curl http://localhost:8787/cdn-cgi/handler/scheduled`. `.dev.vars.example`은 `POPULAR_MIN_COUNT=1`이라, 표현이 한 번만 집계돼도 목록에 나온다.
+- 같은 사람(로컬에서는 모두 같은 IP)이 같은 표현을 다시 찾으면 그날은 더 세지 않는다. 로그의 `count` 줄에서 `counted`와 `already_seen`으로 확인한다. 로컬에서 다시 세려면 로컬 D1의 표시를 지운다: `npx wrangler d1 execute zalpha-decoder --local --command "DELETE FROM expression_seen"`
 - 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`.
 - 샘플 실행: `npm run samples`. 옵션은 `--per-lang 5`, `--lang en`, `--limit 3`, `--base <URL>`이고, 원본 응답은 `samples/latest.json`에 저장된다(커밋하지 않음).
-- Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`
+- Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`. 기본 빌드는 검색 노출을 막아 두어서 SEO 점수가 낮게 나온다(의도한 것). SEO까지 보려면 `PUBLIC_ALLOW_INDEXING=true npm run dev`로 빌드한다.
 
 ### 환경 변수
 
@@ -197,20 +260,24 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 | `WORKERS_AI_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Workers AI 모델 |
 | `WORKERS_AI_JSON_MODE` | `off` | `off`, `json_object`, `json_schema` |
 | `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic 모델 |
-| `DAILY_LIMIT` | `30` | IP 해시당 하루 새 디코드 수 |
+| `DAILY_LIMIT` | `30` | 한 사람(IPv4 주소, IPv6 `/64`)이 한국 날짜 하루에 할 수 있는 새 디코드 수. `0`이면 새 디코드를 모두 멈춘다(캐시 적중은 계속) |
+| `GLOBAL_DAILY_LIMIT` | `400` | 모든 사람을 합친 UTC 날짜 하루 모델 호출 수(재시도 포함). Workers AI 무료 할당 안에 머물기 위한 값이다. `0`이면 새 디코드를 모두 멈춘다 |
 | `POPULAR_MIN_COUNT` | `3` | 인기 목록에 오르는 최소 7일 합계 |
 | `ALLOWED_ORIGINS` | `https://zalpha-decoder-api.hs827.workers.dev` | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다. 로컬은 `.dev.vars`에서 빈 값으로 덮어써 끈다 |
 | `DEBUG_META` | `0` | `1`이면 응답에 provider·model·토큰·neurons를 넣는다 |
 | `TURNSTILE_SECRET_KEY` | 시크릿 | Turnstile 비밀 키 |
-| `IP_HASH_SECRET` | 시크릿 | IP 해시용 HMAC 키 |
+| `IP_HASH_SECRET` | 시크릿 | 일일 제한 해시와 표현 중복 확인 표시에 쓰는 HMAC 키 |
 | `ANTHROPIC_API_KEY` | 시크릿 | `anthropic`을 쓸 때만 |
 
-`.env`, 또는 Workers Builds의 Build variables(`.env.example` 참고. 둘 다 공개 값이고 빌드에 들어감):
+`DAILY_LIMIT`·`GLOBAL_DAILY_LIMIT`는 0 이상의 정수만 받는다. 비우거나 숫자가 아니면 기본값을 쓴다(`0`은 멈춤으로 읽는다).
+
+`.env`, 또는 Workers Builds의 Build variables(`.env.example` 참고. 모두 공개 값이고 빌드에 들어감):
 
 | 이름 | 설명 |
 | --- | --- |
 | `PUBLIC_TURNSTILE_SITE_KEY` | Turnstile 사이트 키. 비우면 테스트 키를 쓴다 |
 | `SITE_URL` | 정식 도메인(예: `https://zalphadecoder.com`). 있으면 canonical, og:url, og:image가 들어간다 |
+| `PUBLIC_ALLOW_INDEXING` | `true`일 때만 검색 엔진 노출을 허용한다. 비우거나 다른 값이면 막는다. 링크 공유 베타 동안에는 비워 둔다([검색 노출](#검색-노출)) |
 
 ## CI/CD
 
@@ -235,17 +302,27 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 | Build command | `npm run check` |
 | Deploy command | `npx wrangler deploy` |
 | Non-production branch builds | 끔 (`main`에서만 작업한다) |
-| Build variables | `NODE_VERSION` = `22`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL` |
+| Build variables | `NODE_VERSION` = `22`, `PUBLIC_TURNSTILE_SITE_KEY` = Turnstile 사이트 키, (도메인이 정해지면) `SITE_URL`, (검색 노출을 열 때) `PUBLIC_ALLOW_INDEXING` = `true` |
 
 - 연결하기 전에 push한 커밋은 빌드되지 않는다. 첫 빌드는 연결한 뒤의 첫 push 때 시작된다.
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
-- `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다.
-- 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다.
+- `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`·`PUBLIC_ALLOW_INDEXING`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다. 링크 공유 베타 동안 `PUBLIC_ALLOW_INDEXING`은 넣지 않는다.
+- 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다. 대시보드(Worker → Settings → Variables and Secrets, 종류 Secret)에서 넣어도 `npx wrangler secret put`과 같다.
 - 빌드가 `Cannot find native binding`으로 실패하면 다시 실행한다. npm이 플랫폼별 바이너리(선택 의존성) 다운로드에 실패해도 경고 없이 넘어가는 알려진 문제(npm/cli#4828)라서, 다시 받으면 해결된다.
 
 ## 배포
 
 저장소 맨 위 폴더에서 실행한다. 아래 "처음 한 번"을 마친 뒤에는, `main`에 push하면 Workers Builds가 배포한다.
+
+### 표현 집계 버전을 배포하기 전에 (마이그레이션 0002)
+
+이 버전은 `migrations/0002_expressions.sql`의 테이블(`expression_counts`, `expression_daily`, `expression_seen`, `ai_daily`)이 있어야 돈다. `main`에 push하면 바로 배포되므로, push하기 전에 원격 D1에 먼저 적용한다.
+
+```bash
+npx wrangler d1 migrations apply zalpha-decoder --remote
+```
+
+순서가 바뀌면 새 코드가 없는 테이블을 찾다가, 캐시 미스가 전체 상한 확인에서 모두 500(`internal`)으로 실패하고 표현 집계와 Cron의 인기 목록 갱신도 실패한다. `0002`는 테이블을 추가하기만 해서, 먼저 적용해도 지금 배포된 버전에는 영향이 없다.
 
 ### 처음 한 번
 
@@ -265,7 +342,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 3. Turnstile 위젯: Cloudflare 대시보드 → Turnstile → 위젯 추가. 호스트 이름에는 `zalpha-decoder-api.<계정 서브도메인>.workers.dev`와, 정해지면 정식 도메인을 넣는다. 모드는 Managed.
    - 사이트 키 → Workers Builds의 Build variables `PUBLIC_TURNSTILE_SITE_KEY` (수동 배포라면 `.env`)
    - 비밀 키 → `npx wrangler secret put TURNSTILE_SECRET_KEY`
-4. IP 해시 키: `openssl rand -base64 32`로 만든 값을 `npx wrangler secret put IP_HASH_SECRET`에 넣는다.
+4. IP 해시 키(일일 제한과 표현 중복 확인에 쓴다): `openssl rand -base64 32`로 만든 값을 `npx wrangler secret put IP_HASH_SECRET`에 넣는다.
 5. `wrangler.jsonc`의 `ALLOWED_ORIGINS`에 배포 주소(예: `https://zalpha-decoder-api.<계정 서브도메인>.workers.dev`)를 넣는다.
 6. 위의 "Workers Builds 연결"을 한다.
 
@@ -280,8 +357,10 @@ D1 마이그레이션은 자동으로 적용되지 않는다. `migrations/`에 �
 ### 배포 뒤 확인
 
 - `npx wrangler tail`을 켜 두고 사이트에서 디코드해 본다. 로그에 `decode`(`cache: miss`)와 `model_call`이 찍히는지, 같은 문장을 다시 넣으면 `cache: hit`만 찍히는지 본다.
-- 정각이 지나면 `/api/popular`의 `generated_at`이 바뀌는지 본다.
-- 배포 주소에 Lighthouse 모바일을 다시 돌린다.
+- `count` 줄에서 처음 찾은 표현은 `counted`로, 같은 날 다시 찾은 표현은 `already_seen`으로 잡히는지 본다. `caution`이 붙거나 연락처처럼 보이는 문장은 `skipped`가 찍힌다.
+- 정각이 지나면 `/api/popular`의 `generated_at`이 바뀌고, 같은 정각에 `cleanup` 로그가 찍히는지 본다.
+- 페이지에 `noindex` 메타가 있는지 본다(링크 공유 베타 동안).
+- 배포 주소에 Lighthouse 모바일을 다시 돌린다. 검색 노출을 막아 둔 동안 SEO 점수가 낮은 것은 의도한 것이다.
 
 ### 정식 도메인을 붙일 때
 
@@ -294,17 +373,22 @@ D1 마이그레이션은 자동으로 적용되지 않는다. `migrations/`에 �
 | en→ko, ko→en 모두 동작, 샘플 20개 표 | 완료 (위 표, 20/20 성공) |
 | 캐시 적중 시 모델 호출 0회를 로그로 확인 | 완료 (로컬: 10개 재전송 모두 `HIT`, `model_call` 로그 34 → 34. 배포 사이트: `wrangler tail`에서 캐시 적중 요청에 `model_call` 없이 `decode cache:hit`와 `count counted:true`만 기록. 테스트로도 검사) |
 | Workers AI 무료 쿼터로 하루 처리 가능 횟수 실측 | 완료 (약 440건/일) |
-| 인기 목록이 실제 카운트로 갱신 | 완료. 배포 사이트에서 문장별로 횟수를 정해 디코드한 뒤, 11시 Cron이 만든 목록이 예상과 순서·횟수까지 일치. 전화번호·욕설 문장 제외, 3회 미만 제외도 확인 (2026-10-19) |
-| Lighthouse 모바일 성능·접근성·SEO 90 이상 | 완료. 배포된 사이트에서 100 / 100 / 100(권장사항 100), 두 번 측정 (로컬은 99) |
+| 인기 목록이 실제 카운트로 갱신 | 완료. 배포 사이트에서 문장별로 횟수를 정해 디코드한 뒤, 11시 Cron이 만든 목록이 예상과 순서·횟수까지 일치. 전화번호·욕설 문장 제외, 3회 미만 제외도 확인 (2026-10-19). 문장 단위로 세던 때의 확인이고, 표현 단위로 바꾼 뒤에는 배포 사이트에서 아직 확인하지 않았다 |
+| Lighthouse 모바일 성능·접근성·SEO 90 이상 | 완료. 배포된 사이트에서 100 / 100 / 100(권장사항 100), 두 번 측정 (로컬은 99). 검색 노출을 막기 전의 측정이다. 지금처럼 막아 둔 빌드에서는 SEO가 90 아래로 나오고, 의도한 것이다 |
 
 ## 알려진 한계
 
 - 번역 품질은 무료 모델의 한계를 그대로 따른다. 특히 한국어 밈 어휘가 약하고, `exact_match`가 후하게 나올 때가 있다.
 - 느린 회선의 첫 방문에서는 시스템 글꼴로 보인다. Pretendard를 `font-display: optional`로 불러서, 늦게 도착하면 그 방문에는 쓰지 않는다. `swap`으로 두면 한글 서브셋(약 300KB)이 LCP를 늦춰 모바일 성능 점수가 85까지 떨어졌다.
-- 인기 목록은 노출 전에 사람이 검수하지 않는다. 자동 필터(`caution`, 연락처, 최소 횟수)만 있고, 문제 입력은 D1에서 `UPDATE term_counts SET listable = 0 WHERE key = ...`로 내린다.
+- 인기 목록은 노출 전에 사람이 검수하지 않는다. 자동 필터(`caution`, 연락처, 최소 횟수)만 있고, 문제 표현은 D1에서 `UPDATE expression_counts SET listable = 0 WHERE display = '<표현>'`(또는 `key`로)으로 내린다. 다음 정각 Cron부터 목록에서 빠진다.
+- 집계 단위가 모델이 뽑은 `terms`라서, 모델이 표현을 뽑지 않은 문장(예: 샘플 20번)은 집계에 들어가지 않는다. 모델이 같은 표현을 다르게 잘라 내면(`it's giving`과 `giving`) 따로 센다.
+- 같은 IP를 여러 사람이 쓰면(회사·학교 망, 통신사의 공유 IP) 한 사람으로 센다. 표현은 그날 1번만 올라가고, 일일 제한 30회도 함께 쓴다.
+- 연락처처럼 보이는 입력은 인기 집계에서만 빠지고, 번역 결과는 다른 입력처럼 KV에 30일 캐시된다.
 
 ## 2단계 메모 (지금 안 함)
 
 - 인기 상위 표현 → 검수 → `/term/<slug>/` 정적 페이지 생성 스크립트(캐시된 변환 결과 재사용)
-- 일/주/월 인기 탭(`daily_counts`를 90일 보관 중), 결과 공유 카드
+- 일/주/월 인기 탭(`expression_daily`를 90일 보관 중), 결과 공유 카드
 - 일본어·스페인어·러시아어 켜기
+
+남은 일과 결정 사항은 [`docs/FOLLOW-UP.md`](docs/FOLLOW-UP.md)에 모은다.
