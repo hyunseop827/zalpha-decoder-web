@@ -117,6 +117,8 @@ let manualDirection: Direction | null = null;
 let directionFromPopular = false;
 let busy = false;
 let lastResult: DecodeResponse | null = null;
+// The sentence the results on screen are for, put back if a newer decode fails.
+let lastSource: { text: string; direction: Direction } | null = null;
 
 /* ---------- Direction ---------- */
 
@@ -323,6 +325,9 @@ async function decode(raw: string) {
   setBusy("verifying");
   results.hidden = false;
   const direction = currentDirection();
+  // Filled now so the line holds its place under the skeleton (it stays invisible while busy)
+  // and the cards don't jump down when the results land.
+  showSource(text, direction);
   try {
     const token = await takeToken();
     // Got a token, or gave up waiting; either way the "tick the box" hint is done.
@@ -350,6 +355,7 @@ async function decode(raw: string) {
     // A previous result stays on screen as it was (setBusy clears the skeleton); scrolling to it
     // could push the message off-screen on a phone, so bring the message into view instead.
     if (!lastResult) results.hidden = true;
+    else if (lastSource) showSource(lastSource.text, lastSource.direction);
     message.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   } finally {
     setBusy("idle");
@@ -366,16 +372,21 @@ function announce(text: string) {
   }, 100);
 }
 
+/** The line above the results naming the sentence they are for (the input may have changed since). */
+function showSource(text: string, direction: Direction) {
+  resultSourceText.textContent = text;
+  resultSourceText.lang = direction === "en-ko" ? "en" : "ko";
+  resultSourceDir.textContent = direction === "en-ko" ? "영어 → 한국어" : "한국어 → 영어";
+  resultSource.hidden = false;
+}
+
 function renderResult(data: DecodeResponse, text: string) {
   lastResult = data;
   const labels = LABELS[data.direction === "en-ko" ? "ko" : "en"];
   results.lang = data.direction === "en-ko" ? "ko" : "en";
 
-  // The input may have been edited since, so show which sentence these results are for.
-  resultSourceText.textContent = text;
-  resultSourceText.lang = data.direction === "en-ko" ? "en" : "ko";
-  resultSourceDir.textContent = data.direction === "en-ko" ? "영어 → 한국어" : "한국어 → 영어";
-  resultSource.hidden = false;
+  lastSource = { text, direction: data.direction };
+  showSource(text, data.direction);
   announce(RESULTS_READY);
 
   for (const style of STYLES) {
