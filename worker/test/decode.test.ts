@@ -784,7 +784,7 @@ describe("popular cron", () => {
     await env.DB.batch([
       env.DB.prepare("INSERT INTO rate_limits (day, ip_hash, n) VALUES ('2026-10-17', 'old', 5)"),
       env.DB.prepare("INSERT INTO expression_seen (day, seen) VALUES ('2026-10-17', 'old')"),
-      // No longer written; the old rows age out. Monthly counts are kept for good.
+      // No longer written or cleaned (dropped by a later migration). Monthly counts are kept for good.
       env.DB.prepare("INSERT INTO expression_daily (day, key, n) VALUES ('2026-07-01', 'en-ko:old', 1), ('2026-10-01', 'en-ko:old', 1)"),
       env.DB.prepare("INSERT INTO expression_monthly (month, key, direction, n) VALUES ('2025-01', 'en-ko:old', 'en-ko', 4)"),
       env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-10', 5), ('2026-10-12', 5)"),
@@ -819,7 +819,7 @@ describe("popular cron", () => {
       (await env.DB.prepare(`SELECT DISTINCT day FROM ${table} ORDER BY day`).all<{ day: string }>()).results.map((r) => r.day);
     expect(await days("rate_limits")).toEqual(["2026-10-18"]);
     expect(await days("expression_seen")).toEqual(["2026-10-18"]);
-    expect(await days("expression_daily")).toEqual(["2026-10-01"]);
+    expect(await days("expression_daily")).toEqual(["2026-07-01", "2026-10-01"]);
     const months = (await env.DB.prepare("SELECT DISTINCT month FROM expression_monthly ORDER BY month").all()).results;
     // 2026-07 came over from the old expression_daily row through the 0006 trigger, and stays.
     expect(months).toEqual([{ month: "2025-01" }, { month: "2026-07" }, { month: "2026-09" }, { month: "2026-10" }]);

@@ -6,7 +6,6 @@ import { DIRECTIONS, type Direction } from "./text";
 
 export const POPULAR_KEY = "popular.json";
 const TOP_N = 10;
-const DAILY_RETENTION_DAYS = 90; // expression_daily is no longer written (0006); this empties it
 const AI_DAILY_RETENTION_DAYS = 7;
 const PAID_DAILY_RETENTION_DAYS = 90;
 
@@ -80,7 +79,8 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
 
 /**
  * Deletes rows whose time is up: per-person limit and dedupe rows from finished KST days,
- * expression_daily past 90 days, ai_daily past 7 days, paid_daily past 90 days. Expression
+ * ai_daily past 7 days, paid_daily past 90 days. expression_daily is no longer touched: nothing
+ * reads or writes it since 0006, and the next migration drops it (FOLLOW-UP). Expression
  * counts, all-time (expression_counts) and monthly (expression_monthly), are kept for good (owner
  * decision 2026-10-19, replacing "delete after 90 days unseen"), and so are blocks. Each statement runs on its own
  * (not one batch, which is a single transaction) so one failure doesn't stop the rest.
@@ -90,7 +90,6 @@ export async function cleanupExpired(env: Env, now: Date): Promise<void> {
   const steps: [table: string, sql: string, before: string | number][] = [
     ["rate_limits", `DELETE FROM rate_limits WHERE day < ?1`, today],
     ["expression_seen", `DELETE FROM expression_seen WHERE day < ?1`, today],
-    ["expression_daily", `DELETE FROM expression_daily WHERE day < ?1`, kstDay(daysBefore(now, DAILY_RETENTION_DAYS))],
     ["ai_daily", `DELETE FROM ai_daily WHERE day < ?1`, utcDay(daysBefore(now, AI_DAILY_RETENTION_DAYS))],
     ["paid_daily", `DELETE FROM paid_daily WHERE day < ?1`, kstDay(daysBefore(now, PAID_DAILY_RETENTION_DAYS))],
   ];

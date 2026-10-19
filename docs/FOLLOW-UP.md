@@ -45,7 +45,7 @@
 - [ ] 대시보드 Workers Logs의 요청 기록에 IP나 위치가 남는지 확인한다. 남는다면 invocation logs를 끈다.
 
 ### 배포와 운영
-- [ ] `expression_daily` 테이블을 지운다. `0006`부터 새 코드는 쓰지 않는다(월별 횟수는 `expression_monthly`, 이전 버전이 쓴 것은 트리거가 옮긴다). README의 "추가 먼저, 삭제는 나중" 규칙대로 push 두 번으로 나눈다. ① `cleanupExpired`의 `expression_daily` 단계와 그 테스트를 빼고 배포한다. ② 그다음 push에서 `DROP TABLE expression_daily` 마이그레이션을 넣는다(트리거도 함께 지워진다). 이전 버전으로 되돌릴 일이 없다고 판단한 뒤에 한다.
+- [ ] `expression_daily` 테이블을 지운다. `0006`부터 새 코드는 쓰지 않는다(월별 횟수는 `expression_monthly`, 이전 버전이 쓴 것은 트리거가 옮긴다). README의 "추가 먼저, 삭제는 나중" 규칙대로 push 두 번으로 나눈다. ① `cleanupExpired`의 `expression_daily` 단계와 그 테스트를 뺐다(2026-10-19, 이 push). ② 이 push가 배포된 뒤의 push에서 `DROP TABLE expression_daily` 마이그레이션을 넣는다(트리거도 함께 지워진다). 이전 버전으로 되돌릴 일이 없다고 판단한 뒤에 한다.
 - [x] Workers Builds 배포 명령에 D1 마이그레이션 적용을 넣었다: `npx wrangler d1 migrations apply zalpha-decoder --remote && npx wrangler deploy`(2026-10-19, 소유자). 첫 push에서 `0005`·`0006`이 배포 전에 자동으로 적용되는 것을 확인했다(빌드 토큰에 D1 권한 있음).
 - [ ] README에 D1 Time Travel(7일) 복구 방법을 적는다.
 - [ ] 롤백은 대시보드에서 이전 버전으로 되돌린 뒤 `git revert`도 해야 다음 push에서 다시 배포되지 않는다. 이 내용을 README에 적는다.
