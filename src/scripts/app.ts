@@ -11,6 +11,7 @@ interface DecodeResponse {
   cached: boolean;
 }
 
+// Items are expressions (terms the model picked out), not whole input sentences.
 interface PopularResponse {
   items: { text: string; direction: Direction; count: number }[];
 }
@@ -45,14 +46,19 @@ const LABELS = {
 const ERRORS: Record<string, string> = {
   invalid_input: "1~200자 사이로 입력해 주세요.",
   turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
-  daily_limit: "오늘 새로 디코드할 수 있는 횟수를 다 썼어요. 이미 디코드된 표현은 계속 볼 수 있어요.",
+  // Per-person limit resets at Korean midnight; the global cap and Workers AI quota reset at 00:00 UTC.
+  daily_limit:
+    "오늘 새로 디코드할 수 있는 횟수를 다 썼어요. 한국 시간 자정에 다시 열려요. 이미 디코드된 표현은 계속 볼 수 있어요.",
+  daily_cap_reached:
+    "오늘 새 번역 한도가 다 찼어요. 이미 번역된 표현은 계속 볼 수 있어요. 한국 시간 오전 9시에 다시 열려요.",
+  new_decodes_paused: "지금은 새 번역을 잠시 멈췄어요. 이미 번역된 표현은 계속 볼 수 있어요.",
   quota_exhausted: "오늘 무료 처리량을 모두 썼어요. 한국 시간 오전 9시에 다시 열려요.",
   model_busy: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.",
   decode_failed: "이 문장은 디코드하지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.",
   network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
 };
 const GENERIC_ERROR = "문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
-const TURNSTILE_HINT = "사람인지 확인이 필요해요. 아래 체크박스를 눌러 주세요.";
+const TURNSTILE_HINT = "사람인지 확인이 필요해요. 위의 체크박스를 눌러 주세요.";
 
 // From the iOS app's empty-input messages.
 const EMPTY_MESSAGES = [
@@ -164,8 +170,11 @@ let turnstileReady: Promise<void> | null = null;
 let widgetId: string | undefined;
 let pendingToken: string | null = null;
 const tokenWaiters: ((token: string | null) => void)[] = [];
+// Managed mode is showing its checkbox and won't hand out a token until someone clicks it.
+let awaitingInteraction = false;
 
 function deliverToken(token: string | null) {
+  awaitingInteraction = false;
   const waiter = tokenWaiters.shift();
   if (waiter) waiter(token);
   else pendingToken = token;
@@ -188,12 +197,21 @@ function loadTurnstile(): Promise<void> {
         language: "ko",
         "refresh-expired": "auto",
         callback: (token: string) => deliverToken(token),
-        "expired-callback": () => (pendingToken = null),
+        "expired-callback": () => {
+          awaitingInteraction = false;
+          pendingToken = null;
+        },
         "error-callback": () => deliverToken(null),
         // Managed mode sometimes wants a click; without a hint the page just looks stuck.
-        "before-interactive-callback": () => showMessage(TURNSTILE_HINT),
+        "before-interactive-callback": () => {
+          awaitingInteraction = true;
+          // Only while a decode waits for the token; otherwise decode() shows it on the next
+          // submit, and an error message on screen stays readable.
+          if (busy) showMessage(TURNSTILE_HINT);
+        },
         "after-interactive-callback": () => {
-          if (message.textContent === TURNSTILE_HINT) message.hidden = true;
+          awaitingInteraction = false;
+          hideTurnstileHint();
         },
       });
     })
@@ -238,18 +256,30 @@ function showMessage(text: string) {
   message.hidden = false;
 }
 
-function setBusy(on: boolean) {
-  busy = on;
-  submit.disabled = on;
-  submit.setAttribute("aria-busy", String(on));
-  submitLabel.textContent = on ? "디코드 중…" : "디코드";
-  results.setAttribute("aria-busy", String(on));
+function hideTurnstileHint() {
+  if (message.textContent === TURNSTILE_HINT) message.hidden = true;
+}
+
+/** Smooth scrolling unless the reader asked for reduced motion. */
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
+// "verifying" = waiting for a Turnstile token, "decoding" = the request is in flight.
+const SUBMIT_LABELS = { idle: "디코드", verifying: "확인 중…", decoding: "디코드 중…" };
+
+function setBusy(state: keyof typeof SUBMIT_LABELS) {
+  busy = state !== "idle";
+  submit.disabled = busy;
+  submit.setAttribute("aria-busy", String(busy));
+  submitLabel.textContent = SUBMIT_LABELS[state];
+  results.setAttribute("aria-busy", String(busy));
+  renderPopularDisabled();
 }
 
 async function decode(raw: string) {
   if (busy) return;
   const text = raw.trim().replace(/\s+/g, " ");
-  message.hidden = true;
   if (!text) {
     showMessage(EMPTY_MESSAGES[Math.floor(Math.random() * EMPTY_MESSAGES.length)]!);
     input.focus();
@@ -259,14 +289,18 @@ async function decode(raw: string) {
     showMessage(ERRORS.invalid_input!);
     return;
   }
+  // Clear the last message, except the "tick the box" hint while the checkbox is still waiting.
+  if (awaitingInteraction) showMessage(TURNSTILE_HINT);
+  else message.hidden = true;
 
-  setBusy(true);
+  setBusy("verifying");
   results.hidden = false;
   const direction = currentDirection();
   try {
     const token = await takeToken();
     // Got a token, or gave up waiting; either way the "tick the box" hint is done.
-    if (message.textContent === TURNSTILE_HINT) message.hidden = true;
+    hideTurnstileHint();
+    setBusy("decoding");
     let res: Response;
     try {
       res = await fetch("/api/decode", {
@@ -285,10 +319,12 @@ async function decode(raw: string) {
   } catch (err) {
     const code = err instanceof Error ? err.message : "unknown";
     showMessage(ERRORS[code] ?? GENERIC_ERROR);
-    if (lastResult) renderResult(lastResult);
-    else results.hidden = true;
+    // A previous result stays on screen as it was (setBusy clears the skeleton); scrolling to it
+    // could push the message off-screen on a phone, so bring the message into view instead.
+    if (!lastResult) results.hidden = true;
+    message.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   } finally {
-    setBusy(false);
+    setBusy("idle");
   }
 }
 
@@ -334,8 +370,7 @@ function renderResult(data: DecodeResponse) {
 
   const top = results.getBoundingClientRect().top;
   if (top > window.innerHeight * 0.6 || top < 0) {
-    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    results.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+    results.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
   }
 }
 
@@ -359,6 +394,15 @@ results.addEventListener("click", async (e) => {
 });
 
 /* ---------- Popular ---------- */
+
+// While a decode runs, items stay focusable but do nothing (aria-disabled rather than disabled,
+// so focus isn't dropped from the item that was just clicked).
+function renderPopularDisabled() {
+  for (const button of popularList.querySelectorAll<HTMLButtonElement>(".pop-item")) {
+    if (busy) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
+  }
+}
 
 async function loadPopular() {
   let data: PopularResponse;
@@ -385,18 +429,21 @@ async function loadPopular() {
       dir.textContent = item.direction === "en-ko" ? "EN→KO" : "KO→EN";
       button.append(text, dir);
       button.addEventListener("click", () => {
+        // Swapping the input mid-decode would leave it showing text that was never sent.
+        if (busy) return;
         input.value = item.text;
         manualDirection = item.direction;
         directionFromPopular = true;
         renderCounter();
         renderDirection();
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo({ top: 0, behavior: scrollBehavior() });
         void decode(item.text);
       });
       li.append(button);
       return li;
     }),
   );
+  renderPopularDisabled();
   popular.hidden = false;
 }
 
