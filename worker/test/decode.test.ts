@@ -292,6 +292,14 @@ describe("POST /api/decode", () => {
     expect((await decode(body, deps(new FakeAdapter([koOutput()])))).status).toBe(status);
   });
 
+  it("refuses a body over 8KB before parsing it", async () => {
+    const adapter = new FakeAdapter([new Error("unexpected model call")]);
+    const res = await decode(JSON.stringify({ text: "x", pad: "가".repeat(3000), turnstileToken: "t" }), deps(adapter));
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("payload_too_large");
+    expect(adapter.calls).toBe(0);
+  });
+
   it("rejects other origins when ALLOWED_ORIGINS is set", async () => {
     const ctx = createExecutionContext();
     const req = new Request("https://zalpha.test/api/decode", {

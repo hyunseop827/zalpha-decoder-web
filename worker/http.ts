@@ -31,6 +31,36 @@ export function error(code: ErrorCode, message: string, status: number, headers:
   return json({ error: { code, message } }, status, headers);
 }
 
+/**
+ * The body as UTF-8 text, or null when it is over `maxBytes`. A Content-Length over the limit is
+ * refused before anything is read; a body without one (or with a wrong one) is read only up to
+ * the limit, so a huge upload never sits in memory.
+ */
+export async function readBodyLimited(request: Request, maxBytes: number): Promise<string | null> {
+  if (Number(request.headers.get("content-length")) > maxBytes) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /** Browsers always send Origin on POST; when ALLOWED_ORIGINS is set, reject other sites. */
 export function originAllowed(request: Request, allowed: string | undefined): boolean {
   const list = (allowed ?? "")

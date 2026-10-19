@@ -1,7 +1,7 @@
 import { consumeDailyLimit, countExpressions, refundDailyLimit, reserveModelCall, reservePaidCall } from "./counts";
 import { kstDay, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "./day";
 import { DecodeFailedError, type DecodeRun, runDecode } from "./decode";
-import { error, json, originAllowed } from "./http";
+import { error, json, originAllowed, readBodyLimited } from "./http";
 import { dailyIpHash, inputKeys, ipIdentity } from "./keys";
 import { log } from "./log";
 import { type ModelAdapter, anthropicKey, createAdapter, createFallbackAdapter } from "./providers";
@@ -100,8 +100,8 @@ export async function handleDecode(
 ): Promise<Response> {
   if (!originAllowed(request, env.ALLOWED_ORIGINS)) return error("forbidden_origin", "Origin not allowed", 403);
 
-  const raw = await request.text();
-  if (raw.length > MAX_BODY_BYTES) return error("payload_too_large", "Request body too large", 413);
+  const raw = await readBodyLimited(request, MAX_BODY_BYTES);
+  if (raw === null) return error("payload_too_large", "Request body too large", 413);
   let body: { text?: unknown; direction?: unknown; turnstileToken?: unknown };
   try {
     body = JSON.parse(raw);
