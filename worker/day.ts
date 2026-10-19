@@ -16,6 +16,24 @@ export function kstDay(date: Date): string {
   return utcDay(new Date(date.getTime() + KST_OFFSET_MS));
 }
 
+/** YYYY-MM in Korea. */
+export function kstMonth(date: Date): string {
+  return kstDay(date).slice(0, 7);
+}
+
+/** The month before a YYYY-MM month: "2026-01" → "2025-12". */
+export function previousMonth(month: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+}
+
+/** A YYYY-MM month as YYYY-MM-DD bounds: first day, and the first day of the next month (exclusive). */
+export function monthDays(month: string): { first: string; next: string } {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  return { first: `${month}-01`, next: `${next}-01` };
+}
+
 /** `days` whole days before `date`, same time of day. */
 export function daysBefore(date: Date, days: number): Date {
   return new Date(date.getTime() - days * DAY_MS);

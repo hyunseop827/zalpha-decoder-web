@@ -54,7 +54,7 @@ async function table(name: string) {
 }
 
 async function popular() {
-  return (await rebuildPopular(env, NOW)).items.map((i) => `${i.text}:${i.count}`);
+  return (await rebuildPopular(env, NOW)).lists.flatMap((l) => l.items.map((i) => `${i.text}:${i.count}`));
 }
 
 describe("block keys", () => {
@@ -217,7 +217,7 @@ describe("all-time ranking", () => {
     await run(blockStatements(await target("bet"), T));
 
     const [rows] = await run([topStatement(2)]);
-    expect(rows!.map((r) => `${r.direction} ${r.display} ${r.total}`)).toEqual([
+    expect((rows as Record<string, unknown>[]).map((r) => `${r.direction} ${r.display} ${r.total}`)).toEqual([
       "en-ko no cap 3",
       "en-ko slaps 2",
       "ko-en 킹받네 1",

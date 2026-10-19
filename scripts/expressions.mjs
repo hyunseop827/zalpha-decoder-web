@@ -79,20 +79,25 @@ async function dropFromPopular(target) {
   } catch {
     return 0; // "Value not found" (--local) or no list yet
   }
-  const items = payload.items ?? [];
   const blocked = new Set(Object.values(target.keys));
-  const keep = [];
-  for (const item of items) {
-    if (!blocked.has(await expressionKeyFor(item.direction, item.text))) keep.push(item);
+  let dropped = 0;
+  const lists = [];
+  for (const list of Array.isArray(payload.lists) ? payload.lists : []) {
+    const items = [];
+    for (const item of list.items ?? []) {
+      if (blocked.has(await expressionKeyFor(list.direction, item.text))) dropped++;
+      else items.push(item);
+    }
+    lists.push({ ...list, items });
   }
-  if (keep.length === items.length) return 0;
+  if (!dropped) return 0;
   try {
-    wrangler(["kv", "key", "put", POPULAR_KEY, JSON.stringify({ ...payload, items: keep }), "--binding", "CACHE", where]);
+    wrangler(["kv", "key", "put", POPULAR_KEY, JSON.stringify({ ...payload, lists }), "--binding", "CACHE", where]);
   } catch (err) {
     console.error(String(err).split("\n").slice(0, 3).join("\n"));
     return null;
   }
-  return items.length - keep.length;
+  return dropped;
 }
 
 function popularLine(dropped) {

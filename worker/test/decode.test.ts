@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type DecodeDeps, handleDecode, parseLimit } from "../handle-decode";
 import { inputKeys } from "../keys";
 import { ProviderError } from "../providers";
-import { POPULAR_KEY, cleanupExpired, handlePopular, logUsage, runCron } from "../popular";
+import { POPULAR_KEY, archiveLastMonth, cleanupExpired, handlePopular, logUsage, rebuildPopular, runCron } from "../popular";
 import { normalizeInput } from "../text";
 import { FakeAdapter, koOutput, koOutputWithTerms } from "./fixtures";
 
@@ -74,6 +74,7 @@ beforeEach(async () => {
       "ai_daily",
       "paid_daily",
       "blocked_expressions",
+      "popular_monthly",
     ].map(
       (t) => env.DB.prepare(`DELETE FROM ${t}`),
     ),
@@ -710,7 +711,22 @@ describe("expression counts", () => {
 });
 
 describe("popular cron", () => {
-  it("ranks expressions of the last 7 KST days, skips unlistable and rare ones, and clears old rows", async () => {
+  /** An expression with these per-KST-day counts, without going through a decode. */
+  async function seed(direction: "en-ko" | "ko-en", display: string, days: Record<string, number>) {
+    const key = `${direction}:${display}`;
+    const total = Object.values(days).reduce((a, b) => a + b, 0);
+    const at = Math.floor(NOW.getTime() / 1000);
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)",
+      ).bind(key, direction, display, total, at),
+      ...Object.entries(days).map(([day, n]) =>
+        env.DB.prepare("INSERT INTO expression_daily (day, key, n) VALUES (?1, ?2, ?3)").bind(day, key, n),
+      ),
+    ]);
+  }
+
+  it("ranks this KST month's expressions per language, skips unlistable and rare ones, and clears old rows", async () => {
     let ip = 0;
     const from = (sentences: string[], term: string, at = NOW) =>
       Promise.all(sentences.map((s) => say(s, [term], `10.0.0.${++ip}`, at)));
@@ -721,10 +737,11 @@ describe("popular cron", () => {
     await from(["it's giving rich", "it's giving cozy"], "it's giving");
     await from(["only once"], "only once");
     await env.DB.prepare("UPDATE expression_counts SET listable = 0 WHERE display = 'it''s giving'").run();
-    // Outside the window: 2026-10-12 KST is the oldest day that counts on 2026-10-18.
+    // Last month: not in October's list (but saved as September's).
     await env.DB.prepare(
-      "INSERT INTO expression_daily (day, key, n) SELECT '2026-10-11', key, 99 FROM expression_counts WHERE display = 'only once'",
+      "INSERT INTO expression_daily (day, key, n) SELECT '2026-09-30', key, 99 FROM expression_counts WHERE display = 'only once'",
     ).run();
+    await seed("ko-en", "킹받네", { "2026-10-01": 2, "2026-10-17": 1 });
     // Rows the cleanup should drop (and keep).
     await env.DB.batch([
       env.DB.prepare("INSERT INTO rate_limits (day, ip_hash, n) VALUES ('2026-10-17', 'old', 5)"),
@@ -742,11 +759,17 @@ describe("popular cron", () => {
     const payload = await runCron(env, NOW);
     expect(payload).toEqual({
       generated_at: NOW.toISOString(),
-      window_days: 7,
-      items: [
-        { text: "no cap", direction: "en-ko", count: 4 },
-        { text: "bet", direction: "en-ko", count: 2 },
-        { text: "slay", direction: "en-ko", count: 2 },
+      lists: [
+        {
+          direction: "en-ko",
+          month: "2026-10",
+          items: [
+            { text: "no cap", count: 4 },
+            { text: "bet", count: 2 },
+            { text: "slay", count: 2 },
+          ],
+        },
+        { direction: "ko-en", month: "2026-10", items: [{ text: "킹받네", count: 3 }] },
       ],
     });
     expect(JSON.parse((await env.CACHE.get(POPULAR_KEY))!)).toEqual(payload);
@@ -756,7 +779,10 @@ describe("popular cron", () => {
       (await env.DB.prepare(`SELECT DISTINCT day FROM ${table} ORDER BY day`).all<{ day: string }>()).results.map((r) => r.day);
     expect(await days("rate_limits")).toEqual(["2026-10-18"]);
     expect(await days("expression_seen")).toEqual(["2026-10-18"]);
-    expect(await days("expression_daily")).toEqual(["2026-10-11", "2026-10-18"]);
+    expect(await days("expression_daily")).toEqual(["2026-09-30", "2026-10-01", "2026-10-17", "2026-10-18"]);
+    expect(await rows("popular_monthly")).toEqual([
+      expect.objectContaining({ month: "2026-09", direction: "en-ko", rank: 1, display: "only once", count: 99 }),
+    ]);
     expect(await days("ai_daily")).toEqual(["2026-10-12", "2026-10-18"]);
     expect(await days("paid_daily")).toEqual(["2026-07-20", "2026-10-18"]);
     const kept = (
@@ -821,8 +847,50 @@ describe("popular cron", () => {
     expect(await warnings({ GLOBAL_DAILY_LIMIT: "0", PAID_DAILY_LIMIT: "0" })).toEqual([]); // paused: no cap to warn about
   });
 
-  it("returns an empty list before the first rebuild", async () => {
-    expect(await (await handlePopular(env)).json()).toEqual({ generated_at: null, window_days: 7, items: [] });
+  it("shows last month's list for a language with nothing yet this month", async () => {
+    await seed("en-ko", "no cap", { "2026-10-20": 3 });
+    await seed("en-ko", "rizz", { "2026-11-01": 2 });
+    await seed("ko-en", "킹받네", { "2026-10-31": 2 });
+    const first = new Date("2026-10-31T15:30:00Z"); // 00:30 KST on 2026-11-01
+    expect((await rebuildPopular(env, first)).lists).toEqual([
+      { direction: "en-ko", month: "2026-11", items: [{ text: "rizz", count: 2 }] },
+      { direction: "ko-en", month: "2026-10", items: [{ text: "킹받네", count: 2 }] },
+    ]);
+    // Neither month has anything: an empty list for this month.
+    expect((await rebuildPopular(env, new Date("2027-01-10T00:00:00Z"))).lists).toEqual([
+      { direction: "en-ko", month: "2027-01", items: [] },
+      { direction: "ko-en", month: "2027-01", items: [] },
+    ]);
+  });
+
+  it("saves a finished month's lists once, an hour into the next month", async () => {
+    await seed("en-ko", "no cap", { "2026-10-20": 3 });
+    await seed("en-ko", "slay", { "2026-10-21": 2 });
+    await seed("en-ko", "rare", { "2026-10-22": 1 });
+    await seed("ko-en", "킹받네", { "2026-10-31": 2 });
+    await seed("en-ko", "gone", { "2026-10-23": 5 });
+    await env.DB.prepare(
+      "INSERT INTO blocked_expressions (key, direction, display, total, listable, first_seen, last_seen, blocked_at) VALUES ('en-ko:gone', 'en-ko', 'gone', 5, 1, 0, 0, 0)",
+    ).run();
+
+    await archiveLastMonth(env, new Date("2026-10-31T15:30:00Z")); // 00:30 KST on 11-01: still saves September (empty)
+    expect(await rows("popular_monthly")).toEqual([]);
+
+    const atOne = new Date("2026-10-31T16:00:00Z"); // 01:00 KST
+    await archiveLastMonth(env, atOne);
+    await archiveLastMonth(env, atOne);
+    const saved = (await env.DB.prepare("SELECT * FROM popular_monthly ORDER BY direction, rank").all()).results;
+    expect(saved).toEqual([
+      { month: "2026-10", direction: "en-ko", rank: 1, key: "en-ko:no cap", display: "no cap", count: 3 },
+      { month: "2026-10", direction: "en-ko", rank: 2, key: "en-ko:slay", display: "slay", count: 2 },
+      { month: "2026-10", direction: "ko-en", rank: 1, key: "ko-en:킹받네", display: "킹받네", count: 2 },
+    ]);
+  });
+
+  it("returns an empty list before the first rebuild, and for a list from before monthly lists", async () => {
+    expect(await (await handlePopular(env)).json()).toEqual({ generated_at: null, lists: [] });
+    await env.CACHE.put(POPULAR_KEY, JSON.stringify({ generated_at: NOW.toISOString(), window_days: 7, items: [] }));
+    expect(await (await handlePopular(env)).json()).toEqual({ generated_at: null, lists: [] });
   });
 
   it("keeps cleaning up when one statement fails", async () => {

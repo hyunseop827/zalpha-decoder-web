@@ -11,6 +11,7 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
   cleanup_error: (f) => `지난 데이터(${f.table})를 지우지 못했어요. 다음 정각에 다시 해요.`,
   usage_error: () => "모델 호출 수를 읽지 못했어요.",
   popular_error: () => "인기 목록을 다시 만들지 못했어요. 지난번 목록이 그대로 보여요.",
+  archive_error: () => "지난달 인기 목록을 보관하지 못했어요. 다음 정각에 다시 해요.",
   usage_warning: (f) =>
     `오늘 ${f.kind === "paid" ? "유료" : "무료"} 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}).`,
   model_call: (f) => {
