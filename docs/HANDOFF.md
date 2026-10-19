@@ -24,7 +24,7 @@
 - **모델**
   - 기본은 무료 Gemma 4 26B(Workers AI)이고, 하루 400건까지다.
   - 무료 쪽이 답하지 못하면 Claude Haiku 5.5로 넘긴다. 한국 날짜로 하루 100건까지다.
-  - 프롬프트는 v5다(`worker/decode.ts`의 `PROMPT_VERSION`).
+  - 배포된 프롬프트는 v5다. 두 번째 세션이 v6을 커밋해서(2026-10-20) 코드의 `PROMPT_VERSION`(`worker/decode.ts`)은 6이고, 아직 push하지 않았다. push하면 v6이 배포된다.
 - **이번 세션에 들어간 것** (커밋 `631171c..9d15840`)
   - **Anthropic 오류 처리**: 키·크레딧 오류는 재시도하지 않는다. 응답은 우리 검사기로 검사한다.
   - **운영 명령**: `npm run block / unblock / blocked / top` (`scripts/expressions.mjs`)
