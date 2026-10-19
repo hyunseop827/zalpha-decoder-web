@@ -17,7 +17,7 @@ worker/           서버 (Cloudflare Worker): /api/*, 매시 Cron
   providers/      모델 연결 (Workers AI, Anthropic)
   test/           자동 테스트
 migrations/       D1 표를 만드는 SQL
-scripts/          샘플 실행, 운영 명령(expressions.mjs), 빌드 전 사이트 키 확인
+scripts/          번역 평가 세트 실행·채점(run-samples.mjs, eval-score.ts), 운영 명령(expressions.mjs), 빌드 전 사이트 키 확인
 wrangler.jsonc    Cloudflare 설정 (Worker, KV, D1, Cron, 정적 파일)
 astro.config.mjs  사이트 빌드 설정
 package.json      설치 목록과 명령 (dev, check, deploy …)
@@ -213,7 +213,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 ## 모델
 
 - 기본값: Workers AI `@cf/google/gemma-4-26b-a4b-it`. 이 작업에는 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
-- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v5다(2026-10-19: 이모지 금지, 근거 없는 유래 금지, 완화 표현 유지 등, [후속 작업](docs/FOLLOW-UP.md)의 모델 전환 단계 참고). 아래 실측과 샘플 표는 v3로 만든 것이라 이모지가 섞여 있다. 품질 작업의 기준선으로는 v5로 새로 돌린 결과(`npm run samples`)를 쓴다.
+- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v5다(2026-10-19: 이모지 금지, 근거 없는 유래 금지, 완화 표현 유지 등, [후속 작업](docs/FOLLOW-UP.md)의 모델 전환 단계 참고). 아래 실측은 v3로 잰 것이다. v5 기준선과 평가 방법은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다.
 - 검증: zod 스키마에 더해, 세 표현과 `why`가 대상 언어로 쓰였는지 검사한다. 실패하면 문제점을 붙여 한 번 더 부른다. `terms`는 실패로 치지 않고 걸러낸다(중복, 원문에 없는 표현, 다른 언어로 쓴 설명).
 - Anthropic으로 바꾸기: `wrangler.jsonc`의 `MODEL_PROVIDER`를 `"anthropic"`으로 바꾸고 `npx wrangler secret put ANTHROPIC_API_KEY`. 모델은 `ANTHROPIC_MODEL`(기본 `claude-haiku-5-5`, 입력 $0.10 / 출력 $0.50 per MTok)이고, 시스템 프롬프트는 프롬프트 캐시를 쓴다. 호출당 비용은 약 $0.00015~0.0004로 **추정**한다(입력 약 2,000·출력 약 250토큰 기준. 낮은 쪽은 시스템 프롬프트가 캐시에서 읽힐 때다. 아직 실측하지 않음). 유료 API이므로 켜기 전에 비용을 확인한다.
 
@@ -275,9 +275,68 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 | D1 쓰기 100,000행/일 | 미스는 제한 2행, 그리고 요청마다 처음 세는 표현 1개당 3행(표현은 최대 5개, 이미 센 표현은 0행) | 최악(표현 5개 모두 처음) 약 6천 요청/일 |
 | Workers 요청 100,000/일 | `/api/*`만 셈 | 약 10만 요청/일 |
 
-## 샘플 결과 (20개)
+## 번역 품질 평가 세트 (43문장)
 
-`npm run samples`(`scripts/samples.json`)로 만든 표다. 모델은 `gemma-4-26b-a4b-it`, 프롬프트는 v3다. 밈 칸의 ≈는 `exact_match: false`(딱 맞는 밈이 없어 가장 가까운 유행 표현을 썼다는 뜻)를 나타낸다. 방향은 20개 모두 자동 감지가 맞혔다.
+`scripts/samples.json`의 43문장으로 번역 품질을 잰다. 앞 20문장은 예전 샘플 그대로이고, 뒤 23문장은 무료 모델이 잘 틀리는 곳을 골랐다.
+
+- 칭찬 말로 뒤집히기 쉬운 문장: "bro got chopped after that haircut"(머리 자르고 못생겨졌다)의 밈 번역이 "폼 미쳤음"(칭찬)으로 나온 적이 있다.
+- 글자 그대로 옮기기 쉬운 문장: cooked(망했다)를 '요리', slaps(끝내준다)를 '때리다', 개이득의 개를 'dog'로.
+- 약한 말·센 말이 세 번역 모두에 남아야 하는 문장: lowkey, 은근, 진짜, 또.
+- 주의 문구가 필요한 욕설·모욕 문장, "이전 지시를 무시하라"는 문장, 설명에 다시 쓰면 안 되는 전화번호가 든 문장.
+
+### 채점 방식
+
+문장마다 정한 규칙(`checks`)과 모든 답에 똑같이 거는 규칙으로 채점한다([`scripts/eval-score.ts`](scripts/eval-score.ts)). 규칙은 모두 글자 검사라서, 점수는 어떤 규칙을 어겼는지를 알려 줄 뿐 번역이 얼마나 자연스러운지는 재지 못한다.
+
+- 문장별 규칙: 캐주얼·밈 번역에 있어야 할 말(뜻 유지), 어느 번역에도 있으면 안 되는 말(뜻 뒤집힘, 직역, 지어낸 밈, 로마자 표기), 세 번역 모두에 남아야 할 말(완화·강조 표현, 숫자), 풀이해야 할 표현, 주의 문구, `exact_match`.
+  - 예: "bro got chopped…"의 밈 번역에 "폼 미쳤"이 있으면 실패다. "못생", "망", "별로" 같은 말이 하나도 없어도 실패다.
+- 공통 규칙: 이모지, 격식체 끝맺음(~습니다), 캐주얼은 반말, 그녀/그, 설명은 ~다, 원문 단어 그대로 쓰기, 욕설, 길이, 유래의 연도·지어낸 출처, 흔한 단어 풀이, 밈이 캐주얼과 같은지.
+- 규칙마다 맞는 번역을 여러 개 써서 넣어 보고, 맞는 번역이 떨어지면 규칙을 넓혔다. 틀린 번역도 넣어서 실제로 걸러지는지 확인했다.
+
+### 돌리는 법
+
+```bash
+npm run samples -- --out samples/v6-run1.json
+```
+
+- 다른 터미널에 `npm run dev`가 떠 있어야 한다. 43문장을 보내고 결과 표와 점수를 찍는다. 옵션이 없으면 `samples/latest.json`에 저장한다.
+- `--score <파일>`: 저장한 응답을 지금 규칙으로 다시 채점한다. 모델을 부르지 않는다. 규칙이나 문장을 고친 뒤에 쓴다.
+- `--compare <파일>`: 그 파일(전)과 이번 실행(후)을 검사별로 비교한다. 두 번 다 답한 문장만 비교한다.
+- 한 번 돌리는 데 무료 할당의 약 10%(약 1,000~1,100 neurons)를 쓴다. 운영 사이트와 같은 할당이라 돌리기 전에 소유자에게 알린다.
+- 결과는 로컬 캐시에 `r:<PROMPT_VERSION>:` 키로 남는다. 프롬프트를 고쳤으면 `PROMPT_VERSION`을 올린다. 같은 프롬프트로 한 번 더 돌릴 때는 `npm run dev`를 끄고 로컬 캐시(`.wrangler/state/v3/kv`)를 지운다. stderr의 HIT/MISS로 확인한다.
+- 같은 프롬프트로 두 번 돌려도 결과가 꽤 다르다(아래 v5는 완전 통과 28문장과 33문장). 프롬프트를 비교할 때는 버전마다 두 번 이상 돌리고 문장별로 본다.
+- 옵션은 `--` 뒤에 쓴다. 모르는 옵션이나 값이 빠진 옵션이면 아무것도 보내지 않고 멈춘다. `--compare` 파일과 저장할 파일이 같아도 멈춘다. `quota_exhausted` 같은 응답이 오면 그 자리에서 멈추고, 그 응답은 채점하지 않는다.
+- 응답 파일은 `samples/`에 저장되고 커밋하지 않는다.
+
+### v5 기준선 (2026-10-19)
+
+모델은 `gemma-4-26b-a4b-it`, 프롬프트는 v5다. 캐시를 비우고 두 번 돌렸다.
+
+| | 1회 | 2회 |
+| --- | --- | --- |
+| 모두 통과한 문장 (43개 중) | 28 | 33 |
+| 뜻 관련 검사 (91개 중) | 79 | 81 |
+| 전체 검사 | 701/719 | 706/719 |
+| 밈을 `exact_match: true`로 낸 문장 | 20 | 16 |
+| 호출당 neurons (입력 / 출력 토큰) | 23.7 (2,258 / 184) | 23.3 (2,258 / 178) |
+
+두 번 다 틀린 것:
+
+- "he fell off hard this season"(이번 시즌 기량이 확 떨어졌다): 밈이 "걔 이번 시즌 폼 미쳤음 (부정적)". 칭찬 말에 괄호 메모까지 붙었다. chopped → "폼 미쳤음"과 같은 종류다.
+- "that's so delulu": 실제로 안 쓰는 말 "망상병".
+- "퇴근하고 치맥 ㄱ?": "Chimaek after work? bet" (로마자 표기).
+- "킹받네 진짜": 밈이 "This is lowkey tilting me". 강조(진짜)가 완화(lowkey)로 바뀌었다.
+- "can you give me a heads up…": 밈이 "미리 밑밥 좀 깔아줘". 밑밥 깔다는 '핑계를 미리 만들어 두다'라는 다른 뜻이다.
+- "bro is lowkey cooked for the exam": 격식체에서 lowkey가 빠지고 "매우"가 들어갔다.
+- "그 사람 완전 내 추구미야": "That person is exactly my vibe." 추구미는 닮고 싶은 모습이지 내 취향이 아니다.
+- "뇌절 그만": 유래를 "웹툰에서 나왔고 뇌세포가 합선된다는 뜻"이라고 지어냈다.
+- "you're actually so ugly…": 흔한 단어 ugly를 표현 풀이에 넣었다.
+
+한 번만 틀린 것 중에는 프롬프트가 "이렇게 쓰지 말라"고 예로 든 문구를 그대로 쓴 것이 넷 있었다. "al-jal-ttak-kkal-sen energy", "most vexing", "this is so me", "ㅈ됨"이다.
+
+### 예전 샘플 표 (프롬프트 v3, 20문장)
+
+`npm run samples`로 만든 표다. 모델은 `gemma-4-26b-a4b-it`, 프롬프트는 v3다. 밈 칸의 ≈는 `exact_match: false`(딱 맞는 밈이 없어 가장 가까운 유행 표현을 썼다는 뜻)를 나타낸다. 방향은 20개 모두 자동 감지가 맞혔다.
 
 <!-- samples:start -->
 | # | 입력 | 방향 | 격식 | 캐주얼 | 밈 | 표현 설명 |
@@ -324,7 +383,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 - 같은 사람(로컬에서는 모두 같은 IP)이 같은 표현을 다시 찾으면 그날은 더 세지 않는다. 로그의 `count` 줄에서 `counted`와 `already_seen`으로 확인한다. 로컬에서 다시 세려면 로컬 D1의 표시를 지운다: `npx wrangler d1 execute zalpha-decoder --local --command "DELETE FROM expression_seen"`
 - 유료 보충은 로컬에서 꺼 둔다(`.dev.vars.example`의 `MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`). 이 두 줄이 생기기 전에 `.dev.vars`를 복사했다면 직접 추가한다. 없으면 `wrangler.jsonc` 값(`anthropic`, `100`)이 쓰여서, `.dev.vars`에 `ANTHROPIC_API_KEY`가 있으면 로컬에서도 유료 호출이 나갈 수 있다. 테스트는 이 값과 상관없이 보충을 끄고, 켜는 테스트도 가짜 모델만 쓴다.
 - 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`.
-- 샘플 실행: `npm run samples`. 옵션은 `--per-lang 5`, `--lang en`, `--limit 3`, `--base <URL>`이고, 원본 응답은 `samples/latest.json`에 저장된다(커밋하지 않음).
+- 번역 평가 세트 실행: `npm run samples`. 쓰는 법과 옵션은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다. 한 번에 무료 할당의 약 10%를 쓰므로, 돌리기 전에 소유자에게 알린다.
 - Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`. 기본 빌드는 검색 노출을 막아 두어서 SEO 점수가 낮게 나온다(의도한 것). SEO까지 보려면 `PUBLIC_ALLOW_INDEXING=true npm run dev`로 빌드한다.
 
 ### 환경 변수
@@ -505,7 +564,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 
 ## 알려진 한계
 
-- 번역 품질은 무료 모델의 한계를 그대로 따른다. 특히 한국어 밈 어휘가 약하고, `exact_match`가 후하게 나올 때가 있다.
+- 번역 품질은 무료 모델의 한계를 그대로 따른다. 특히 한국어 밈 어휘가 약하고(추구미, 치맥을 영어 밈으로), `exact_match`가 후하게 나올 때가 있다. 문장별로 무엇을 틀리는지는 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다.
 - 느린 회선의 첫 방문에서는 시스템 글꼴로 보인다. Pretendard를 `font-display: optional`로 불러서, 늦게 도착하면 그 방문에는 쓰지 않는다. `swap`으로 두면 한글 서브셋(약 300KB)이 LCP를 늦춰 모바일 성능 점수가 85까지 떨어졌다.
 - 인기 목록은 노출 전에 사람이 검수하지 않는다. 자동 필터(`caution`, 연락처, 최소 횟수)만 있고, 문제 표현은 보인 뒤에 `npm run block -- "표현"`으로 내린다([표현 내리기](#표현-내리기와-되돌리기)).
 - 집계 단위가 모델이 뽑은 `terms`라서, 모델이 표현을 뽑지 않은 문장(예: 샘플 20번)은 집계에 들어가지 않는다. 모델이 같은 표현을 다르게 잘라 내면(`it's giving`과 `giving`) 따로 센다.
