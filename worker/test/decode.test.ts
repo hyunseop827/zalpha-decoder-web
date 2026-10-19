@@ -733,7 +733,7 @@ describe("popular cron", () => {
       env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-10', 5), ('2026-10-12', 5)"),
       // 90 KST days back from 2026-10-18 is 2026-07-20: kept; the day before it: deleted.
       env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-07-19', 5), ('2026-07-20', 5), ('2026-10-18', 5)"),
-      // Nobody counted it for 91 days: deleted. 89 days: kept.
+      // All-time counts are kept however long nobody has counted them.
       env.DB.prepare(
         "INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen) VALUES ('en-ko:stale', 'en-ko', 'stale', 9, 1, ?1, ?1), ('en-ko:quiet', 'en-ko', 'quiet', 9, 1, ?2, ?2)",
       ).bind(Math.floor(NOW.getTime() / 1000) - 91 * 86400, Math.floor(NOW.getTime() / 1000) - 89 * 86400),
@@ -759,8 +759,10 @@ describe("popular cron", () => {
     expect(await days("expression_daily")).toEqual(["2026-10-11", "2026-10-18"]);
     expect(await days("ai_daily")).toEqual(["2026-10-12", "2026-10-18"]);
     expect(await days("paid_daily")).toEqual(["2026-07-20", "2026-10-18"]);
-    const kept = (await env.DB.prepare("SELECT display FROM expression_counts WHERE display IN ('stale', 'quiet')").all()).results;
-    expect(kept).toEqual([{ display: "quiet" }]);
+    const kept = (
+      await env.DB.prepare("SELECT display FROM expression_counts WHERE display IN ('stale', 'quiet') ORDER BY display").all()
+    ).results;
+    expect(kept).toEqual([{ display: "quiet" }, { display: "stale" }]);
   });
 
   it("logs yesterday's and today's free (UTC) and paid (KST) model calls", async () => {

@@ -1,5 +1,6 @@
-// Owner takedown of popular-list expressions: the keys and SQL behind scripts/block.mjs, kept here
-// so worker/test/block.test.ts runs the same statements against a test D1. Node runs this file
+// Owner commands for popular-list expressions (takedown, all-time ranking): the keys and SQL behind
+// scripts/expressions.mjs, kept here so worker/test/block.test.ts runs the same statements against
+// a test D1. Node runs this file
 // with type stripping, so imports name the .ts file, and nothing past worker/text.ts can be
 // imported (worker/keys.ts pulls in the prompt .md).
 import { DIRECTIONS, type Direction, normalizeInput } from "../worker/text.ts";
@@ -81,16 +82,14 @@ export function blockStatements(t: BlockTarget, now: number): string[] {
 }
 
 /**
- * Puts blocked rows back into expression_counts as they were, except that last_seen becomes now:
- * the hourly cleanup deletes expressions unseen for 90 days, and a long block must not make the
- * restored row vanish an hour later. A direction nobody had counted (total 0) is just lifted. Its expression_daily rows never left, so it rejoins the popular list at the next
+ * Puts blocked rows back into expression_counts as they were (all-time counts are never deleted,
+ * so a long block loses nothing). A direction nobody had counted (total 0) is just lifted. Its expression_daily rows never left, so it rejoins the popular list at the next
  * hourly rebuild if it still has the counts.
  */
-export function unblockStatements(t: BlockTarget, now: number): string[] {
-  const at = seconds(now);
+export function unblockStatements(t: BlockTarget): string[] {
   return [
     `INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen)
-     SELECT key, direction, display, total, listable, first_seen, ${at}
+     SELECT key, direction, display, total, listable, first_seen, last_seen
        FROM blocked_expressions WHERE key IN (${keyList(t)}) AND total > 0
      ON CONFLICT(key) DO UPDATE SET
        total = MAX(expression_counts.total, excluded.total),
@@ -99,6 +98,18 @@ export function unblockStatements(t: BlockTarget, now: number): string[] {
        last_seen = MAX(expression_counts.last_seen, excluded.last_seen)`,
     `DELETE FROM blocked_expressions WHERE key IN (${keyList(t)})`,
   ];
+}
+
+/**
+ * All-time ranking per direction: expression_counts.total, which goes up once per person per KST
+ * day and is never reset or deleted. Blocked expressions aren't in expression_counts.
+ */
+export function topStatement(perDirection: number): string {
+  if (!Number.isSafeInteger(perDirection) || perDirection < 1) throw new Error(`bad limit: ${perDirection}`);
+  return `SELECT direction, display, total, listable, last_seen FROM (
+     SELECT *, ROW_NUMBER() OVER (PARTITION BY direction ORDER BY total DESC, last_seen DESC) AS rank
+       FROM expression_counts)
+    WHERE rank <= ${perDirection} ORDER BY direction, rank`;
 }
 
 export const LIST_BLOCKED = `SELECT key, direction, display, total, blocked_at FROM blocked_expressions ORDER BY blocked_at DESC, key`;

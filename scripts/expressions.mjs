@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// Takes an expression off the popular list, puts it back, or lists what is blocked. Runs against
-// the deployed D1 and KV through wrangler (logged in with `npx wrangler login`).
+// Owner commands for popular-list expressions: take one off the list, put it back, list what is
+// blocked, or show the all-time ranking. Runs against the deployed D1 and KV through wrangler
+// (logged in with `npx wrangler login`).
 //
 //   npm run block -- "표현"            # move its counts to blocked_expressions; never counted again
 //   npm run unblock -- "표현"          # put the counts back; it can rejoin the list at the next hourly rebuild
 //   npm run blocked                    # what is blocked now
+//   npm run top                        # all-time top 20 per language
 //   npm run blocked -- --local         # the local `npm run dev` database instead (after the `--`:
 //                                      # npm keeps a --local before it for itself)
 //
-// The SQL lives in scripts/block-sql.ts (tested in worker/test/block.test.ts).
+// The SQL lives in scripts/expressions-sql.ts (tested in worker/test/block.test.ts).
 
 import { spawnSync } from "node:child_process";
 import {
@@ -19,13 +21,16 @@ import {
   expressionKeyFor,
   groupBlocked,
   lookupStatements,
+  topStatement,
   unblockStatements,
-} from "./block-sql.ts";
+} from "./expressions-sql.ts";
 
 const DB = "zalpha-decoder";
 const POPULAR_KEY = "popular.json";
 const DIRECTION_NAME = { "en-ko": "영어 표현", "ko-en": "한국어 표현" };
-const USAGE = '사용법: npm run block -- "표현" | npm run unblock -- "표현" | npm run blocked  (로컬 DB는 끝에 -- --local)';
+const USAGE =
+  '사용법: npm run block -- "표현" | npm run unblock -- "표현" | npm run blocked | npm run top  (로컬 DB는 끝에 -- --local)';
+const TOP_N = 20;
 
 const [command, ...rest] = process.argv.slice(2);
 const flags = rest.filter((a) => a.startsWith("--"));
@@ -100,6 +105,10 @@ function hint(cmd, t) {
   return `npm run ${cmd} -- '${t.term.replaceAll("'", "'\\''")}'${where === "--local" ? " --local" : ""}`;
 }
 
+function kstDate(seconds) {
+  return kstTime(seconds).slice(0, 10);
+}
+
 function kstTime(seconds) {
   return new Date((seconds + 9 * 3600) * 1000).toISOString().slice(0, 16).replace("T", " ");
 }
@@ -141,7 +150,7 @@ if (command === "block") {
     console.log(`'${t.term}'은(는) 내려진 표현이 아니에요. (${place})`);
     process.exit(0);
   }
-  sql(unblockStatements(t, now));
+  sql(unblockStatements(t));
   const restored = blocked.filter((row) => row.total > 0);
   for (const row of restored) {
     console.log(`'${row.display}'(${DIRECTION_NAME[row.direction]}, 누적 ${row.total}회)을(를) 되돌렸어요.`);
@@ -162,6 +171,17 @@ if (command === "block") {
       const totals = Object.entries(e.totals).map(([d, n]) => `${DIRECTION_NAME[d]} ${n}회`);
       console.log(`- ${e.display}  ${totals.length ? `누적 ${totals.join(", ")}` : "미리 막음"}  ${kstTime(e.blocked_at)}`);
     }
+  }
+} else if (command === "top") {
+  const [rows] = sql([topStatement(TOP_N)]);
+  console.log(`누적 많이 찾은 표현 (${place}, 한 사람은 하루 1번으로 셈, 내린 표현 제외)`);
+  for (const direction of ["en-ko", "ko-en"]) {
+    const list = rows.filter((r) => r.direction === direction);
+    console.log(`\n${DIRECTION_NAME[direction]}${list.length ? "" : ": 아직 없어요"}`);
+    list.forEach((r, i) => {
+      const hidden = r.listable ? "" : "  (연락처처럼 보여 목록 제외)";
+      console.log(`${String(i + 1).padStart(2)}. ${r.display}  누적 ${r.total}회  마지막 ${kstDate(r.last_seen)}${hidden}`);
+    });
   }
 } else {
   console.error(USAGE);

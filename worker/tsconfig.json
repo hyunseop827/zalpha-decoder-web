@@ -8,7 +8,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
-    // scripts/block-sql.ts (imported by a test) names worker/text.ts with its extension so Node
+    // scripts/expressions-sql.ts (imported by a test) names worker/text.ts with its extension so Node
     // can run it with type stripping.
     "allowImportingTsExtensions": true,
     "isolatedModules": true,

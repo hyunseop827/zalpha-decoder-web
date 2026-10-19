@@ -7,8 +7,9 @@ import {
   expressionKeyFor,
   groupBlocked,
   lookupStatements,
+  topStatement,
   unblockStatements,
-} from "../../scripts/block-sql.ts";
+} from "../../scripts/expressions-sql.ts";
 import { countExpressions } from "../counts";
 import { expressionKey } from "../keys";
 import { cleanupExpired, rebuildPopular } from "../popular";
@@ -37,7 +38,7 @@ function count(ip: string, terms: string[], direction: Direction = "en-ko", at =
   });
 }
 
-/** Runs the statements in order, like the one wrangler request in scripts/block.mjs. */
+/** Runs the statements in order, like the one wrangler request in scripts/expressions.mjs. */
 async function run(statements: string[]) {
   return (await env.DB.batch(statements.map((s) => env.DB.prepare(s)))).map((r) => r.results);
 }
@@ -105,10 +106,10 @@ describe("block and unblock", () => {
     expect(await count("4.4.4.4", ["slaps"], "ko-en")).toEqual({ expressions: 1, counted: 0, blocked: 1 });
     expect(await popular()).toEqual(["fr:3"]);
 
-    await run(unblockStatements(t, T + 120));
+    await run(unblockStatements(t));
     expect(await table("blocked_expressions")).toEqual([]);
     const slaps = (await table("expression_counts")).find((r) => r.display === "slaps");
-    expect(slaps).toEqual(expect.objectContaining({ total: 2, first_seen: T, last_seen: T + 120, listable: 1 }));
+    expect(slaps).toEqual(expect.objectContaining({ total: 2, first_seen: T, last_seen: T, listable: 1 }));
     // Its daily counts never left, so it is back with the counts it had.
     expect(await popular()).toEqual(["fr:3", "slaps:2"]);
   });
@@ -125,7 +126,7 @@ describe("block and unblock", () => {
     expect(await table("expression_counts")).toEqual([]);
 
     // Lifting it leaves no empty row behind.
-    await run(unblockStatements(t, T));
+    await run(unblockStatements(t));
     expect(await table("blocked_expressions")).toEqual([]);
     expect(await table("expression_counts")).toEqual([]);
   });
@@ -147,8 +148,8 @@ describe("block and unblock", () => {
       expect.objectContaining({ direction: "ko-en", total: 0 }),
     ]);
 
-    await run(unblockStatements(t, T + 10));
-    await run(unblockStatements(t, T + 20));
+    await run(unblockStatements(t));
+    await run(unblockStatements(t));
     expect(await table("expression_counts")).toEqual([expect.objectContaining({ display: "it's giving", total: 2 })]);
   });
 
@@ -178,7 +179,7 @@ describe("block and unblock", () => {
     expect(await popular()).toEqual([]);
   });
 
-  it("restores a long-blocked expression with a fresh 90-day clock, and the cron never drops a block", async () => {
+  it("keeps a long-blocked expression's all-time count through the cron and restores it as it was", async () => {
     const old = T - 200 * 86400;
     await count("1.1.1.1", ["slaps"], "en-ko", old);
     const t = await target("slaps");
@@ -187,9 +188,11 @@ describe("block and unblock", () => {
     await cleanupExpired(env, NOW);
     expect(await table("blocked_expressions")).toHaveLength(2);
 
-    await run(unblockStatements(t, T));
+    await run(unblockStatements(t));
     await cleanupExpired(env, NOW);
-    expect(await table("expression_counts")).toEqual([expect.objectContaining({ display: "slaps", total: 1, last_seen: T })]);
+    expect(await table("expression_counts")).toEqual([
+      expect.objectContaining({ display: "slaps", total: 1, first_seen: old, last_seen: old }),
+    ]);
   });
 
   it("lists one entry per expression, with the count in each direction it had", () => {
@@ -203,5 +206,22 @@ describe("block and unblock", () => {
       { display: "킹받네", totals: {}, blocked_at: T + 9 },
       { display: "slaps", totals: { "en-ko": 4 }, blocked_at: T },
     ]);
+  });
+});
+
+describe("all-time ranking", () => {
+  it("ranks each direction by all-time count, leaving blocked expressions out", async () => {
+    for (const ip of ["1.1.1.1", "2.2.2.2", "3.3.3.3"]) await count(ip, ["no cap"]);
+    for (const ip of ["1.1.1.1", "2.2.2.2"]) await count(ip, ["slaps", "bet"], "en-ko", T + 5);
+    await count("1.1.1.1", ["킹받네"], "ko-en");
+    await run(blockStatements(await target("bet"), T));
+
+    const [rows] = await run([topStatement(2)]);
+    expect(rows!.map((r) => `${r.direction} ${r.display} ${r.total}`)).toEqual([
+      "en-ko no cap 3",
+      "en-ko slaps 2",
+      "ko-en 킹받네 1",
+    ]);
+    expect(() => topStatement(0)).toThrow();
   });
 });

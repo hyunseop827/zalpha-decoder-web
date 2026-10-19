@@ -9,7 +9,6 @@ const TOP_N = 10;
 const DAILY_RETENTION_DAYS = 90; // kept for the later day/week/month tabs
 const AI_DAILY_RETENTION_DAYS = 7;
 const PAID_DAILY_RETENTION_DAYS = 90;
-const EXPRESSION_RETENTION_DAYS = 90;
 
 export interface PopularItem {
   /** The expression as first seen (a model-returned term like "no cap"), not a whole input. */
@@ -72,8 +71,9 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
 
 /**
  * Deletes rows whose time is up: per-person limit and dedupe rows from finished KST days,
- * expression_daily past 90 days, expressions nobody counted for 90 days (owner decision
- * 2026-10-19), ai_daily past 7 days, paid_daily past 90 days. Each statement runs on its own
+ * expression_daily past 90 days, ai_daily past 7 days, paid_daily past 90 days. All-time
+ * expression counts (expression_counts) are kept for good (owner decision 2026-10-19, replacing
+ * "delete after 90 days unseen"), and so are blocks. Each statement runs on its own
  * (not one batch, which is a single transaction) so one failure doesn't stop the rest.
  */
 export async function cleanupExpired(env: Env, now: Date): Promise<void> {
@@ -84,11 +84,6 @@ export async function cleanupExpired(env: Env, now: Date): Promise<void> {
     ["expression_daily", `DELETE FROM expression_daily WHERE day < ?1`, kstDay(daysBefore(now, DAILY_RETENTION_DAYS))],
     ["ai_daily", `DELETE FROM ai_daily WHERE day < ?1`, utcDay(daysBefore(now, AI_DAILY_RETENTION_DAYS))],
     ["paid_daily", `DELETE FROM paid_daily WHERE day < ?1`, kstDay(daysBefore(now, PAID_DAILY_RETENTION_DAYS))],
-    [
-      "expression_counts",
-      `DELETE FROM expression_counts WHERE last_seen < ?1`,
-      Math.floor(daysBefore(now, EXPRESSION_RETENTION_DAYS).getTime() / 1000),
-    ],
   ];
   const deleted: Record<string, number | "failed"> = {};
   for (const [table, sql, before] of steps) {
