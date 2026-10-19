@@ -484,6 +484,12 @@ textarea:focus-visible {
   font-size: 17px;
 }
 
+.pop-group h3 {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
 .terms dl {
   display: grid;
   gap: 14px;
@@ -543,6 +549,12 @@ textarea:focus-visible {
   padding: 16px;
 }
 
+/* English and Korean lists: stacked on phones, side by side on wider screens. */
+.pop-lists {
+  display: grid;
+  gap: 16px;
+}
+
 .popular ol {
   display: grid;
   gap: 8px;
@@ -592,27 +604,21 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
-.pop-dir {
+.pop-count {
   flex: none;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Items are short expressions, so wider screens get two columns. Ranks run down the left column
-   first (1–5, then 6–10); the 8px gap keeps the 3px focus ring clear of the column edge. */
+/* Two lists side by side once there is room; a single list keeps the full width. The 12px gap
+   keeps the 3px focus ring clear of the other column. */
 @media (min-width: 560px) {
-  .popular ol {
-    display: block;
-    columns: 2;
-    column-gap: 8px;
-  }
-  .popular li {
-    break-inside: avoid;
-    margin-bottom: 8px;
-  }
-  .popular li:last-child {
-    margin-bottom: 0;
+  .pop-lists {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    column-gap: 12px;
   }
 }
 

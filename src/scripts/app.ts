@@ -11,10 +11,19 @@ interface DecodeResponse {
   cached: boolean;
 }
 
-// Items are expressions (terms the model picked out), not whole input sentences.
-interface PopularResponse {
-  items: { text: string; direction: Direction; count: number }[];
+// Items are expressions (terms the model picked out), not whole input sentences. One list per
+// language (en-ko: English expressions, ko-en: Korean ones), each for a KST month ("YYYY-MM").
+interface PopularList {
+  direction: Direction;
+  month: string;
+  items: { text: string; count: number }[];
 }
+
+interface PopularResponse {
+  lists?: PopularList[];
+}
+
+const POPULAR_LIST_NAME: Record<Direction, string> = { "en-ko": "영어 표현", "ko-en": "한국어 표현" };
 
 const MAX_CHARS = 200;
 const STYLES: Style[] = ["formal", "casual", "meme"];
@@ -90,7 +99,8 @@ const terms = $("terms");
 const termsTitle = $("terms-title");
 const termsList = $("terms-list");
 const popular = $("popular");
-const popularList = $("popular-list");
+const popularTitle = $("popular-title");
+const popularLists = $("popular-lists");
 const themeToggle = $<HTMLButtonElement>("theme-toggle");
 const turnstileBox = $("turnstile");
 
@@ -398,7 +408,7 @@ results.addEventListener("click", async (e) => {
 // While a decode runs, items stay focusable but do nothing (aria-disabled rather than disabled,
 // so focus isn't dropped from the item that was just clicked).
 function renderPopularDisabled() {
-  for (const button of popularList.querySelectorAll<HTMLButtonElement>(".pop-item")) {
+  for (const button of popularLists.querySelectorAll<HTMLButtonElement>(".pop-item")) {
     if (busy) button.setAttribute("aria-disabled", "true");
     else button.removeAttribute("aria-disabled");
   }
@@ -413,38 +423,62 @@ async function loadPopular() {
   } catch {
     return;
   }
-  if (!data.items?.length) return;
-  popularList.replaceChildren(
-    ...data.items.map((item) => {
-      const li = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "pop-item";
-      const text = document.createElement("span");
-      text.className = "pop-text";
-      text.lang = item.direction === "en-ko" ? "en" : "ko";
-      text.textContent = item.text;
-      const dir = document.createElement("span");
-      dir.className = "pop-dir";
-      dir.textContent = item.direction === "en-ko" ? "EN→KO" : "KO→EN";
-      button.append(text, dir);
-      button.addEventListener("click", () => {
-        // Swapping the input mid-decode would leave it showing text that was never sent.
-        if (busy) return;
-        input.value = item.text;
-        manualDirection = item.direction;
-        directionFromPopular = true;
-        renderCounter();
-        renderDirection();
-        window.scrollTo({ top: 0, behavior: scrollBehavior() });
-        void decode(item.text);
-      });
-      li.append(button);
-      return li;
+  const lists = (data.lists ?? []).filter((list) => list.items?.length);
+  if (!lists.length) return;
+  // "2026년 10월 인기 표현" when both lists are from the same month; early in a month one language
+  // can still show last month's list, so then each list names its own month.
+  const months = new Set(lists.map((list) => list.month));
+  const shared = months.size === 1 ? lists[0]!.month : null;
+  popularTitle.textContent = shared ? `${monthLabel(shared)} 인기 표현` : "인기 표현";
+  popularLists.replaceChildren(
+    ...lists.map((list) => {
+      const group = document.createElement("section");
+      group.className = "pop-group";
+      const heading = document.createElement("h3");
+      heading.textContent = shared
+        ? POPULAR_LIST_NAME[list.direction]
+        : `${POPULAR_LIST_NAME[list.direction]} · ${monthLabel(list.month)}`;
+      const ol = document.createElement("ol");
+      ol.append(...list.items.map((item) => popularItem(item, list.direction)));
+      group.append(heading, ol);
+      return group;
     }),
   );
   renderPopularDisabled();
   popular.hidden = false;
+}
+
+function monthLabel(month: string): string {
+  const [year, m] = month.split("-");
+  return `${year}년 ${Number(m)}월`;
+}
+
+function popularItem(item: { text: string; count: number }, direction: Direction): HTMLLIElement {
+  const li = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pop-item";
+  const text = document.createElement("span");
+  text.className = "pop-text";
+  text.lang = direction === "en-ko" ? "en" : "ko";
+  text.textContent = item.text;
+  const count = document.createElement("span");
+  count.className = "pop-count";
+  count.textContent = `${item.count.toLocaleString("ko-KR")}회`;
+  button.append(text, count);
+  button.addEventListener("click", () => {
+    // Swapping the input mid-decode would leave it showing text that was never sent.
+    if (busy) return;
+    input.value = item.text;
+    manualDirection = direction;
+    directionFromPopular = true;
+    renderCounter();
+    renderDirection();
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
+    void decode(item.text);
+  });
+  li.append(button);
+  return li;
 }
 
 /* ---------- Theme ---------- */
