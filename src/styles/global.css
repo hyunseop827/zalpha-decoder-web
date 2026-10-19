@@ -391,6 +391,33 @@ textarea:focus-visible {
   scroll-margin-top: 12px;
 }
 
+/* Which sentence the results are for (the input may have changed since). */
+.result-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.result-source-text {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.result-source-text::before {
+  content: "“";
+}
+
+.result-source-text::after {
+  content: "”";
+}
+
 .rendering {
   padding: 14px 16px 16px;
 }
@@ -519,6 +546,7 @@ textarea:focus-visible {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+.results[aria-busy="true"] .result-source,
 .results[aria-busy="true"] .copy,
 .results[aria-busy="true"] .terms,
 .results[aria-busy="true"] .r-note,

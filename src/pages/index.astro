@@ -68,6 +68,11 @@ const styles = [
 
     <section id="results" class="results" aria-labelledby="results-title" aria-busy="false" hidden>
       <h2 id="results-title" class="visually-hidden">디코드 결과</h2>
+      <p id="result-source" class="result-source" hidden>
+        <span class="visually-hidden">디코드한 문장:</span>
+        <span id="result-source-text" class="result-source-text"></span>
+        <span id="result-source-dir" class="result-source-dir" lang="ko"></span>
+      </p>
       <p id="caution" class="caution" hidden>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"></path><path d="M12 10v4M12 17.5v.01"></path></svg>
         <span id="caution-text"></span>

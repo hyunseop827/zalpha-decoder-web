@@ -96,6 +96,9 @@ const srcLang = $("src-lang");
 const dstLang = $("dst-lang");
 const message = $("form-message");
 const results = $("results");
+const resultSource = $("result-source");
+const resultSourceText = $("result-source-text");
+const resultSourceDir = $("result-source-dir");
 const caution = $("caution");
 const cautionText = $("caution-text");
 const memeNote = $("meme-note");
@@ -338,7 +341,7 @@ async function decode(raw: string) {
     }
     const body = (await res.json().catch(() => null)) as (DecodeResponse & { error?: { code: string } }) | null;
     if (!res.ok || !body?.renderings) throw new Error(body?.error?.code ?? "unknown");
-    renderResult(body);
+    renderResult(body, text);
   } catch (err) {
     const code = err instanceof Error ? err.message : "unknown";
     // Cache hits work without a token, so a blocked script only shows up as turnstile_failed.
@@ -352,10 +355,16 @@ async function decode(raw: string) {
   }
 }
 
-function renderResult(data: DecodeResponse) {
+function renderResult(data: DecodeResponse, text: string) {
   lastResult = data;
   const labels = LABELS[data.direction === "en-ko" ? "ko" : "en"];
   results.lang = data.direction === "en-ko" ? "ko" : "en";
+
+  // The input may have been edited since, so show which sentence these results are for.
+  resultSourceText.textContent = text;
+  resultSourceText.lang = data.direction === "en-ko" ? "en" : "ko";
+  resultSourceDir.textContent = data.direction === "en-ko" ? "영어 → 한국어" : "한국어 → 영어";
+  resultSource.hidden = false;
 
   for (const style of STYLES) {
     const r = data.renderings[style];
