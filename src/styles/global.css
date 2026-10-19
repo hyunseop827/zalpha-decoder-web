@@ -546,6 +546,16 @@ textarea:focus-visible {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+/* On the first decode the lines are still empty, so give the bars a text line's height (one line
+   of rendering, two of explanation) rather than collapsing to nothing. */
+.results[aria-busy="true"] .r-text:empty {
+  min-height: 1.45em;
+}
+
+.results[aria-busy="true"] .r-why:empty {
+  min-height: 3.1em;
+}
+
 .results[aria-busy="true"] .result-source,
 .results[aria-busy="true"] .copy,
 .results[aria-busy="true"] .terms,
