@@ -17,7 +17,7 @@ worker/           서버 (Cloudflare Worker): /api/*, 매시 Cron
   providers/      모델 연결 (Workers AI, Anthropic)
   test/           자동 테스트
 migrations/       D1 표를 만드는 SQL
-scripts/          샘플 실행 스크립트
+scripts/          샘플 실행, 운영 명령(expressions.mjs), 빌드 전 사이트 키 확인
 wrangler.jsonc    Cloudflare 설정 (Worker, KV, D1, Cron, 정적 파일)
 astro.config.mjs  사이트 빌드 설정
 package.json      설치 목록과 명령 (dev, check, deploy …)
@@ -213,7 +213,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 ## 모델
 
 - 기본값: Workers AI `@cf/google/gemma-4-26b-a4b-it`. 이 작업에는 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
-- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v4다. v4는 정규화만 바꿨고 프롬프트는 v3와 같다. 아래 실측과 샘플은 v3로 만들었지만 그대로 참고할 수 있다.
+- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v5다(2026-10-19: 이모지 금지, 근거 없는 유래 금지, 완화 표현 유지 등, [후속 작업](docs/FOLLOW-UP.md)의 모델 전환 단계 참고). 아래 실측과 샘플 표는 v3로 만든 것이라 이모지가 섞여 있다. 품질 작업의 기준선으로는 v5로 새로 돌린 결과(`npm run samples`)를 쓴다.
 - 검증: zod 스키마에 더해, 세 표현과 `why`가 대상 언어로 쓰였는지 검사한다. 실패하면 문제점을 붙여 한 번 더 부른다. `terms`는 실패로 치지 않고 걸러낸다(중복, 원문에 없는 표현, 다른 언어로 쓴 설명).
 - Anthropic으로 바꾸기: `wrangler.jsonc`의 `MODEL_PROVIDER`를 `"anthropic"`으로 바꾸고 `npx wrangler secret put ANTHROPIC_API_KEY`. 모델은 `ANTHROPIC_MODEL`(기본 `claude-haiku-5-5`, 입력 $0.10 / 출력 $0.50 per MTok)이고, 시스템 프롬프트는 프롬프트 캐시를 쓴다. 호출당 비용은 약 $0.00015~0.0004로 **추정**한다(입력 약 2,000·출력 약 250토큰 기준. 낮은 쪽은 시스템 프롬프트가 캐시에서 읽힐 때다. 아직 실측하지 않음). 유료 API이므로 켜기 전에 비용을 확인한다.
 
