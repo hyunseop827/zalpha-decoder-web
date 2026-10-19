@@ -138,7 +138,8 @@ export async function handleDecode(
       cache,
       expressions: c.expressions,
       counted: c.counted,
-      already_seen: c.skipped ? 0 : c.expressions - c.counted,
+      already_seen: c.skipped ? 0 : c.expressions - c.blocked - c.counted,
+      ...(c.blocked && { blocked: c.blocked }),
       ...(c.skipped && { skipped: c.skipped }),
       turnstile,
     });

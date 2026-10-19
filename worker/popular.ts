@@ -86,8 +86,10 @@ export async function cleanupExpired(env: Env, now: Date): Promise<void> {
 
 /**
  * Top 10 expressions of the last 7 KST days (today included) → KV popular.json.
- * Expressions flagged unlistable (contact info in the term, manual block) and those below
- * POPULAR_MIN_COUNT are left out. Ties go to the most recently seen.
+ * Expressions flagged unlistable (contact info in the term), those the owner blocked, and those
+ * below POPULAR_MIN_COUNT are left out. Ties go to the most recently seen. Blocking moves the
+ * expression_counts row away, so the blocked_expressions check only matters for a count that
+ * raced the block and put a row back.
  */
 export async function rebuildPopular(env: Env, now: Date): Promise<PopularPayload> {
   const since = kstDay(daysBefore(now, WINDOW_DAYS - 1));
@@ -98,6 +100,7 @@ export async function rebuildPopular(env: Env, now: Date): Promise<PopularPayloa
        FROM expression_daily d
        JOIN expression_counts e ON e.key = d.key
       WHERE d.day >= ?1 AND e.listable = 1
+        AND d.key NOT IN (SELECT key FROM blocked_expressions)
       GROUP BY d.key
      HAVING count >= ?2
       ORDER BY count DESC, MAX(e.last_seen) DESC

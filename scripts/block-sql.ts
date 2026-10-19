@@ -1,0 +1,104 @@
+// Owner takedown of popular-list expressions: the keys and SQL behind scripts/block.mjs, kept here
+// so worker/test/block.test.ts runs the same statements against a test D1. Node runs this file
+// with type stripping, so imports name the .ts file, and nothing past worker/text.ts can be
+// imported (worker/keys.ts pulls in the prompt .md).
+import { DIRECTIONS, type Direction, detectDirection, normalizeInput } from "../worker/text.ts";
+
+/**
+ * The same key as expressionKey() in worker/keys.ts: "<direction>:<sha256(normalized term)>",
+ * first 16 bytes in hex. Null when the term normalizes to nothing.
+ */
+export async function expressionKeyFor(direction: Direction, term: string): Promise<string | null> {
+  const normalized = normalizeInput(term);
+  if (!normalized) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+  const hex = [...new Uint8Array(digest).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${direction}:${hex}`;
+}
+
+export interface BlockTarget {
+  /** As the owner typed it; shown in `npm run blocked` when nobody had counted it yet. */
+  term: string;
+  /** The term's key in both directions: English slang is usually en-ko, but a ko-en reply can list it too. */
+  keys: Record<Direction, string>;
+  /** Direction for a block made before anyone counted the term, from its script. */
+  direction: Direction;
+}
+
+export const MAX_TERM_CHARS = 60; // the model's terms are capped at 60 too (worker/schema.ts)
+
+export async function blockTarget(term: string): Promise<BlockTarget | null> {
+  const trimmed = term.trim();
+  if (!trimmed || [...trimmed].length > MAX_TERM_CHARS) return null;
+  const keys = {} as Record<Direction, string>;
+  for (const d of DIRECTIONS) {
+    const key = await expressionKeyFor(d, trimmed);
+    if (!key) return null;
+    keys[d] = key;
+  }
+  return { term: trimmed, keys, direction: detectDirection(trimmed) };
+}
+
+/** SQL string literal. wrangler d1 execute takes no bound parameters. */
+const q = (value: string) => `'${value.replaceAll("'", "''")}'`;
+const keyList = (t: BlockTarget) => DIRECTIONS.map((d) => q(t.keys[d])).join(", ");
+
+function seconds(now: number): number {
+  if (!Number.isSafeInteger(now) || now < 0) throw new Error(`bad timestamp: ${now}`);
+  return now;
+}
+
+/** Rows to report before acting: [counted rows, blocked rows]. */
+export function lookupStatements(t: BlockTarget): string[] {
+  return [
+    `SELECT key, direction, display, total FROM expression_counts WHERE key IN (${keyList(t)})`,
+    `SELECT key, direction, display, total, blocked_at FROM blocked_expressions WHERE key IN (${keyList(t)})`,
+  ];
+}
+
+/**
+ * Moves the term's expression_counts rows (both directions) to blocked_expressions, totals
+ * included, or blocks it ahead of time if nobody has counted it. Safe to run twice: a row already
+ * blocked keeps the larger total rather than the sum, since a re-run after a partial failure
+ * copies the same row again.
+ */
+export function blockStatements(t: BlockTarget, now: number): string[] {
+  const at = seconds(now);
+  return [
+    `INSERT INTO blocked_expressions (key, direction, display, total, listable, first_seen, last_seen, blocked_at)
+     SELECT key, direction, display, total, listable, first_seen, last_seen, ${at}
+       FROM expression_counts WHERE key IN (${keyList(t)})
+     ON CONFLICT(key) DO UPDATE SET
+       total = MAX(blocked_expressions.total, excluded.total),
+       first_seen = MIN(blocked_expressions.first_seen, excluded.first_seen),
+       last_seen = MAX(blocked_expressions.last_seen, excluded.last_seen)`,
+    `INSERT INTO blocked_expressions (key, direction, display, total, listable, first_seen, last_seen, blocked_at)
+     SELECT ${q(t.keys[t.direction])}, ${q(t.direction)}, ${q(t.term)}, 0, 1, ${at}, ${at}, ${at}
+      WHERE NOT EXISTS (SELECT 1 FROM blocked_expressions WHERE key IN (${keyList(t)}))`,
+    `DELETE FROM expression_counts WHERE key IN (${keyList(t)})`,
+  ];
+}
+
+/**
+ * Puts blocked rows back into expression_counts as they were, except that last_seen becomes now:
+ * the hourly cleanup deletes expressions unseen for 90 days, and a long block must not make the
+ * restored row vanish an hour later. A block made before anyone counted the term (total 0) is
+ * just lifted. Its expression_daily rows never left, so it rejoins the popular list at the next
+ * hourly rebuild if it still has the counts.
+ */
+export function unblockStatements(t: BlockTarget, now: number): string[] {
+  const at = seconds(now);
+  return [
+    `INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen)
+     SELECT key, direction, display, total, listable, first_seen, ${at}
+       FROM blocked_expressions WHERE key IN (${keyList(t)}) AND total > 0
+     ON CONFLICT(key) DO UPDATE SET
+       total = MAX(expression_counts.total, excluded.total),
+       listable = MIN(expression_counts.listable, excluded.listable),
+       first_seen = MIN(expression_counts.first_seen, excluded.first_seen),
+       last_seen = MAX(expression_counts.last_seen, excluded.last_seen)`,
+    `DELETE FROM blocked_expressions WHERE key IN (${keyList(t)})`,
+  ];
+}
+
+export const LIST_BLOCKED = `SELECT display, direction, total, blocked_at FROM blocked_expressions ORDER BY blocked_at DESC`;

@@ -64,8 +64,10 @@ export interface ExpressionCountInput {
 export interface ExpressionCountOutcome {
   /** Distinct expressions in result.terms. */
   expressions: number;
-  /** How many of them this person hadn't counted yet today (the rest were already seen). */
+  /** How many of them this person hadn't counted yet today (the rest were blocked or already seen). */
   counted: number;
+  /** How many of them the owner blocked (blocked_expressions); never counted. */
+  blocked: number;
   /** Set when the sentence wasn't counted at all, and why. */
   skipped?: "caution" | "contact_info";
 }
@@ -73,17 +75,19 @@ export interface ExpressionCountOutcome {
 /**
  * Counts each distinct expression in result.terms at most once per person per KST day.
  *
- * 1. INSERT OR IGNORE a `seen` hash per expression; RETURNING gives a row only for a first claim.
- * 2. For the first claims, bump expression_counts (all-time) and expression_daily (KST day).
+ * 1. Drop the expressions the owner blocked (blocked_expressions, `npm run block`).
+ * 2. INSERT OR IGNORE a `seen` hash per remaining expression; RETURNING gives a row only for a
+ *    first claim.
+ * 3. For the first claims, bump expression_counts (all-time) and expression_daily (KST day).
  *
  * A sentence with a caution or contact info isn't counted at all (no `seen` claim, no
  * increments), so the same person's clean sentence later that day still counts. The prompt sets
  * a caution for any profanity, so a profane term never gets a row this way. listable drops to 0
- * for good (MIN) only for contact info in the term itself or a manual block: one flagged sentence
- * must not hide an expression that every other sentence shares.
+ * for good (MIN) only for contact info in the term itself: one flagged sentence must not hide an
+ * expression that every other sentence shares.
  *
- * Two batches, at most 3 statements per expression (terms are capped at 5), well under D1's 50
- * queries per invocation.
+ * One query and two batches, at most 3 statements per expression (terms are capped at 5), well
+ * under D1's 50 queries per invocation.
  */
 export async function countExpressions(db: D1Database, c: ExpressionCountInput): Promise<ExpressionCountOutcome> {
   const byKey = new Map<string, { display: string; listable: boolean }>();
@@ -91,10 +95,19 @@ export async function countExpressions(db: D1Database, c: ExpressionCountInput):
     const key = await expressionKey(c.result.direction, term);
     if (key && !byKey.has(key)) byKey.set(key, { display: term, listable: !looksLikeContactInfo(term) });
   }
-  const expressions = [...byKey];
-  if (!expressions.length) return { expressions: 0, counted: 0 };
+  const all = [...byKey];
+  if (!all.length) return { expressions: 0, counted: 0, blocked: 0 };
   const skipped = c.result.caution !== "" ? "caution" : looksLikeContactInfo(c.text) ? "contact_info" : undefined;
-  if (skipped) return { expressions: expressions.length, counted: 0, skipped };
+  if (skipped) return { expressions: all.length, counted: 0, blocked: 0, skipped };
+
+  const { results: blockedRows } = await db
+    .prepare(`SELECT key FROM blocked_expressions WHERE key IN (${all.map((_, i) => `?${i + 1}`).join(", ")})`)
+    .bind(...all.map(([key]) => key))
+    .all<{ key: string }>();
+  const blockedKeys = new Set(blockedRows.map((r) => r.key));
+  const expressions = all.filter(([key]) => !blockedKeys.has(key));
+  const outcome = { expressions: all.length, counted: 0, blocked: blockedKeys.size };
+  if (!expressions.length) return outcome;
 
   const seen = await Promise.all(expressions.map(([key]) => expressionSeenHash(c.secret, c.day, c.ip, key)));
   const claims = await db.batch(
@@ -103,7 +116,7 @@ export async function countExpressions(db: D1Database, c: ExpressionCountInput):
     ),
   );
   const fresh = expressions.filter((_, i) => (claims[i]?.results.length ?? 0) > 0);
-  if (!fresh.length) return { expressions: expressions.length, counted: 0 };
+  if (!fresh.length) return outcome;
 
   await db.batch(
     fresh.flatMap(([key, e]) => [
@@ -125,5 +138,5 @@ export async function countExpressions(db: D1Database, c: ExpressionCountInput):
         .bind(c.day, key),
     ]),
   );
-  return { expressions: expressions.length, counted: fresh.length };
+  return { ...outcome, counted: fresh.length };
 }

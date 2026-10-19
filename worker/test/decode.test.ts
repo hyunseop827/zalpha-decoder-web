@@ -73,6 +73,7 @@ beforeEach(async () => {
       "expression_seen",
       "ai_daily",
       "paid_daily",
+      "blocked_expressions",
     ].map(
       (t) => env.DB.prepare(`DELETE FROM ${t}`),
     ),
