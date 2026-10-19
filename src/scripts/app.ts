@@ -99,6 +99,7 @@ const results = $("results");
 const resultSource = $("result-source");
 const resultSourceText = $("result-source-text");
 const resultSourceDir = $("result-source-dir");
+const resultsStatus = $("results-status");
 const caution = $("caution");
 const cautionText = $("caution-text");
 const memeNote = $("meme-note");
@@ -355,6 +356,16 @@ async function decode(raw: string) {
   }
 }
 
+const RESULTS_READY = "디코드 결과가 나왔어요. 격식, 캐주얼, 밈 세 가지 표현이 아래에 있어요.";
+
+/** Screen readers read out the status line; clearing it first makes the same text announce again. */
+function announce(text: string) {
+  resultsStatus.textContent = "";
+  setTimeout(() => {
+    resultsStatus.textContent = text;
+  }, 100);
+}
+
 function renderResult(data: DecodeResponse, text: string) {
   lastResult = data;
   const labels = LABELS[data.direction === "en-ko" ? "ko" : "en"];
@@ -365,6 +376,7 @@ function renderResult(data: DecodeResponse, text: string) {
   resultSourceText.lang = data.direction === "en-ko" ? "en" : "ko";
   resultSourceDir.textContent = data.direction === "en-ko" ? "영어 → 한국어" : "한국어 → 영어";
   resultSource.hidden = false;
+  announce(RESULTS_READY);
 
   for (const style of STYLES) {
     const r = data.renderings[style];
