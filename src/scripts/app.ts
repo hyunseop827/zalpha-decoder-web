@@ -69,6 +69,9 @@ const ERRORS: Record<string, string> = {
 };
 const GENERIC_ERROR = "문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
 const TURNSTILE_HINT = "사람인지 확인이 필요해요. 위의 체크박스를 눌러 주세요.";
+// The Turnstile script didn't load at all: usually an ad or tracker blocker on challenges.cloudflare.com.
+const TURNSTILE_BLOCKED =
+  "사람 확인 도구(Cloudflare Turnstile)를 불러오지 못했어요. 광고 차단기나 추적 방지 기능이 막고 있을 수 있어요. 이 사이트에서 끄고 다시 시도해 주세요.";
 
 // From the iOS app's empty-input messages.
 const EMPTY_MESSAGES = [
@@ -178,6 +181,8 @@ declare global {
 }
 
 let turnstileReady: Promise<void> | null = null;
+// The last attempt to load the Turnstile script failed (blocked or offline); the next one retries.
+let turnstileBlocked = false;
 let widgetId: string | undefined;
 let pendingToken: string | null = null;
 const tokenWaiters: ((token: string | null) => void)[] = [];
@@ -196,8 +201,15 @@ function loadTurnstile(): Promise<void> {
     const script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("turnstile failed to load"));
+    script.onload = () => {
+      turnstileBlocked = false;
+      resolve();
+    };
+    script.onerror = () => {
+      turnstileBlocked = true;
+      script.remove();
+      reject(new Error("turnstile failed to load"));
+    };
     document.head.append(script);
   })
     .then(() => {
@@ -329,7 +341,8 @@ async function decode(raw: string) {
     renderResult(body);
   } catch (err) {
     const code = err instanceof Error ? err.message : "unknown";
-    showMessage(ERRORS[code] ?? GENERIC_ERROR);
+    // Cache hits work without a token, so a blocked script only shows up as turnstile_failed.
+    showMessage(code === "turnstile_failed" && turnstileBlocked ? TURNSTILE_BLOCKED : (ERRORS[code] ?? GENERIC_ERROR));
     // A previous result stays on screen as it was (setBusy clears the skeleton); scrolling to it
     // could push the message off-screen on a phone, so bring the message into view instead.
     if (!lastResult) results.hidden = true;
