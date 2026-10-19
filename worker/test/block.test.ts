@@ -214,7 +214,15 @@ describe("all-time ranking", () => {
     for (const ip of ["1.1.1.1", "2.2.2.2", "3.3.3.3"]) await count(ip, ["no cap"]);
     for (const ip of ["1.1.1.1", "2.2.2.2"]) await count(ip, ["slaps", "bet"], "en-ko", T + 5);
     await count("1.1.1.1", ["킹받네"], "ko-en");
-    await run(blockStatements(await target("bet"), T));
+    const bet = await target("bet");
+    await run(blockStatements(bet, T));
+    // A Worker from before blocking counted it again after the block: still left out.
+    await env.DB.prepare(
+      `INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen)
+       VALUES (?1, 'en-ko', 'bet', 9, 1, ?2, ?2)`,
+    )
+      .bind(bet.keys["en-ko"], T)
+      .run();
 
     const [rows] = await run([topStatement(2)]);
     expect((rows as Record<string, unknown>[]).map((r) => `${r.direction} ${r.display} ${r.total}`)).toEqual([

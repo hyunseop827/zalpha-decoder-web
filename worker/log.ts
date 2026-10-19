@@ -10,7 +10,7 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
   store_error: () => "번역 결과를 캐시에 저장하지 못했어요. 같은 문장이 다시 오면 AI를 다시 불러요.",
   cleanup_error: (f) => `지난 데이터(${f.table})를 지우지 못했어요. 다음 정각에 다시 해요.`,
   usage_error: () => "모델 호출 수를 읽지 못했어요.",
-  popular_error: () => "인기 목록을 다시 만들지 못했어요. 지난번 목록이 그대로 보여요.",
+  popular_error: () => "인기 목록을 다시 만들지 못했어요. 다음 정각에 다시 해요.",
   // The free cap counts UTC days (Workers AI resets at 00:00 UTC), the paid cap KST days.
   usage_warning: (f) =>
     f.kind === "paid"

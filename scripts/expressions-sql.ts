@@ -103,13 +103,15 @@ export function unblockStatements(t: BlockTarget): string[] {
 
 /**
  * All-time ranking per direction: expression_counts.total, which goes up once per person per KST
- * day and is never reset or deleted. Blocked expressions aren't in expression_counts.
+ * day and is never reset or deleted. Blocked expressions are left out, also if a count (or a
+ * Worker from before blocking) put a row back after the block.
  */
 export function topStatement(perDirection: number): string {
   if (!Number.isSafeInteger(perDirection) || perDirection < 1) throw new Error(`bad limit: ${perDirection}`);
   return `SELECT direction, display, total, listable, last_seen FROM (
      SELECT *, ROW_NUMBER() OVER (PARTITION BY direction ORDER BY total DESC, last_seen DESC) AS rank
-       FROM expression_counts)
+       FROM expression_counts
+      WHERE key NOT IN (SELECT key FROM blocked_expressions))
     WHERE rank <= ${perDirection} ORDER BY direction, rank`;
 }
 

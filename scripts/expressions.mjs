@@ -60,8 +60,9 @@ function sql(statements) {
 
 /**
  * Drops the blocked keys from the cached popular list now, instead of at the next hourly rebuild.
- * Returns how many items it dropped, or null when the cache couldn't be read or written; the D1
- * block already holds, and the next rebuild leaves the expression out anyway.
+ * `dropped` is how many items it dropped, or null when the cache couldn't be read or written (the
+ * D1 block already holds, and the next rebuild leaves the expression out anyway). `legacy` means
+ * the cached list is from a Worker that predates blocking.
  */
 async function dropFromPopular(target) {
   let raw;
@@ -69,16 +70,17 @@ async function dropFromPopular(target) {
     raw = wrangler(["kv", "key", "get", POPULAR_KEY, "--binding", "CACHE", where, "--text"]);
   } catch (err) {
     // No list built yet: --remote fails with a 404, --local prints "Value not found".
-    if (/\b404\b|not found/i.test(String(err))) return 0;
+    if (/\b404\b|not found/i.test(String(err))) return { dropped: 0, legacy: false };
     console.error(String(err).split("\n").slice(0, 3).join("\n"));
-    return null;
+    return { dropped: null, legacy: false };
   }
   let payload;
   try {
     payload = JSON.parse(raw);
   } catch {
-    return 0; // "Value not found" (--local) or no list yet
+    return { dropped: 0, legacy: false }; // "Value not found" (--local) or no list yet
   }
+  const legacy = !Array.isArray(payload.lists);
   const blocked = new Set(Object.values(target.keys));
   let dropped = 0;
   const keep = async (items, direction) => {
@@ -90,7 +92,7 @@ async function dropFromPopular(target) {
     return kept;
   };
   let next;
-  if (Array.isArray(payload.lists)) {
+  if (!legacy) {
     const lists = [];
     for (const list of payload.lists) lists.push({ ...list, items: await keep(list.items, list.direction) });
     next = { ...payload, lists };
@@ -99,14 +101,14 @@ async function dropFromPopular(target) {
     // script running ahead of a deploy, or after a rollback.
     next = { ...payload, items: await keep(payload.items) };
   }
-  if (!dropped) return 0;
+  if (!dropped) return { dropped: 0, legacy };
   try {
     wrangler(["kv", "key", "put", POPULAR_KEY, JSON.stringify(next), "--binding", "CACHE", where]);
   } catch (err) {
     console.error(String(err).split("\n").slice(0, 3).join("\n"));
-    return null;
+    return { dropped: null, legacy };
   }
-  return dropped;
+  return { dropped, legacy };
 }
 
 function popularLine(dropped) {
@@ -144,7 +146,7 @@ if (command === "block") {
   const already = !counted.length && blocked.length === Object.keys(t.keys).length;
   if (!already) sql(blockStatements(t, now));
   // Also on a re-run, so it repairs the cached list if the last run couldn't.
-  const dropped = await dropFromPopular(t);
+  const { dropped, legacy } = await dropFromPopular(t);
   if (already) {
     console.log(`'${t.term}'은(는) 이미 내려져 있어요.`);
   } else if (counted.length) {
@@ -156,6 +158,12 @@ if (command === "block") {
     console.log(`'${t.term}'은(는) 아직 집계된 적이 없어서 미리 막아 뒀어요. 영어·한국어 어느 쪽으로 들어와도 세지 않아요.`);
   }
   console.log(`${popularLine(dropped)} (${place})`);
+  if (legacy) {
+    // That Worker neither skips blocked expressions when counting nor leaves them out of its list.
+    console.log(
+      "⚠️ 지금 돌고 있는 사이트는 내리기를 모르는 이전 버전이에요. 새 버전이 배포되기 전까지는 이 표현을 다시 세고, 다음 정각에 목록에 다시 올릴 수 있어요. 배포가 끝나면 같은 명령을 한 번 더 실행해 주세요.",
+    );
+  }
   if (!already) console.log(`되돌리기: ${hint("unblock", t)}`);
 } else if (command === "unblock") {
   const t = await target();

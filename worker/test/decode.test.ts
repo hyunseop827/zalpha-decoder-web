@@ -629,6 +629,25 @@ describe("expression counts", () => {
     ]);
   });
 
+  it("carries what an older Worker writes to expression_daily over to expression_monthly (0006 triggers)", async () => {
+    // The upsert the code before 0006 ran: once as an insert, then as an update, then a new day.
+    const oldWrite = (day: string) =>
+      env.DB.prepare(
+        `INSERT INTO expression_daily (day, key, n) VALUES (?1, 'en-ko:old', 1)
+         ON CONFLICT(day, key) DO UPDATE SET n = n + 1`,
+      )
+        .bind(day)
+        .run();
+    await oldWrite("2026-10-30");
+    await oldWrite("2026-10-30");
+    await oldWrite("2026-11-01");
+    await env.DB.prepare("DELETE FROM expression_daily WHERE day < '2026-11-01'").run(); // the cron's cleanup
+    expect(await rows("expression_monthly")).toEqual([
+      { month: "2026-10", key: "en-ko:old", direction: "en-ko", n: 2 },
+      { month: "2026-11", key: "en-ko:old", direction: "en-ko", n: 1 },
+    ]);
+  });
+
   it("adds up one expression across different sentences and keeps the first-seen spelling", async () => {
     await say("no cap that was fire", ["No cap"], "10.0.0.1");
     await say("this is no cap", ["no cap"], "10.0.0.2");
@@ -794,7 +813,8 @@ describe("popular cron", () => {
     expect(await days("expression_seen")).toEqual(["2026-10-18"]);
     expect(await days("expression_daily")).toEqual(["2026-10-01"]);
     const months = (await env.DB.prepare("SELECT DISTINCT month FROM expression_monthly ORDER BY month").all()).results;
-    expect(months).toEqual([{ month: "2025-01" }, { month: "2026-09" }, { month: "2026-10" }]);
+    // 2026-07 came over from the old expression_daily row through the 0006 trigger, and stays.
+    expect(months).toEqual([{ month: "2025-01" }, { month: "2026-07" }, { month: "2026-09" }, { month: "2026-10" }]);
     expect(await days("ai_daily")).toEqual(["2026-10-12", "2026-10-18"]);
     expect(await days("paid_daily")).toEqual(["2026-07-20", "2026-10-18"]);
     const kept = (
