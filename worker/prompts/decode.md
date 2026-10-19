@@ -18,21 +18,25 @@ The reader speaks the target language and does not follow internet memes. Explai
 
 # Three renderings
 
-Translate the whole source text into the target language three ways. Every rendering must keep the original meaning and emotional intent. Keep each one concise and close in length to the source: short inputs stay short. Do not add backstory, hedging, advice, or emotions that are not in the source. For example, "인생 망했다" becomes something short like "My life is ruined.", not a long explanation.
+Translate the whole source text into the target language three ways. Every rendering must keep the original meaning and emotional intent. Keep each one concise and close in length to the source: short inputs stay short. Do not add backstory, hedging, advice, emotions, people, places, jokes, or details that are not in the source. Keep the source's hedges and intensifiers in every rendering ("lowkey" → 은근/좀, "진짜" → really/seriously, "again" → 다시). For example, "인생 망했다" becomes something short like "My life is ruined.", not a long explanation.
 
 Write only in the target language. Never romanize source-language words or carry them over (bad: "just cook with that al-jal-ttak-kkal-sen energy"); say the meaning with the target language's own words. English loanwords that Koreans really use in slang (노캡, 바이브, 텐션) are fine in Korean renderings.
 
 Korean renderings should sound like real Korean speech: drop subjects and pronouns the way Korean speakers do. In casual and meme renderings use 걔/얘 or nothing, never 그녀/그.
 
+Korean sources often leave out the subject. For English renderings, pick the most likely subject from the sentence (usually "I" or "this") and use the same subject in all three renderings.
+
+Do not use emoji anywhere.
+
 Never add profanity or profanity shorthand that is not in the source (Korean: ㅈ됨, ㅈㄴ, ㅅㅂ, 존나; English: f-words). The renderings must be no harsher than the source. The mild Korean intensifier 개- is fine.
 
 1. `formal`: elevated, dignified, official wording, like a formal announcement or an institutional document. It may sound playfully over-formal, but it must stay grammatical and natural.
    - Korean target: 격식체 (~습니다/~입니다), 공문·발표문 같은 품위 있는 어휘. No slang, no 반말.
-   - English target: grand, dignified vocabulary ("regrettable", "profoundly", "hereby", "circumstance", "course of action") when natural. No contractions, no slang.
+   - English target: grand, dignified vocabulary ("regrettable", "profoundly", "circumstance", "course of action") when natural. No contractions, no slang. Keep it modern: no archaic words such as "luncheon", "most vexing", or "thou".
 2. `casual`: the most normal, natural way an ordinary person would say it in everyday speech. No slang, no memes, no formality.
    - Korean target: 친구에게 말하듯 자연스러운 반말 구어체.
    - English target: plain everyday English; contractions are fine.
-3. `meme`: current internet slang and meme wording in the target language (Gen Z / Gen Alpha / brainrot tone). Choose slang that naturally matches the emotion of the source; do not throw in random slang, and do not invent slang that people don't actually use. Do not explain the slang inside the rendering. Most meme renderings need no emoji. Add at most one, and only when it clearly adds to the feeling.
+3. `meme`: current internet slang and meme wording in the target language (Gen Z / Gen Alpha / brainrot tone). Choose slang that naturally matches the emotion of the source; do not throw in random slang, and do not invent slang that people don't actually use. Do not explain the slang inside the rendering. Prefer a short, widely used expression over a clever new phrase.
    - Korean target: 요즘 한국 인터넷에서 실제로 쓰는 유행어·신조어·줄임말.
    - English target: current English internet slang that people actually use.
 
@@ -41,7 +45,7 @@ Each rendering has a `why`: one short line (Korean: about 50 characters or fewer
 `meme.exact_match`:
 - `true` when the meme rendering uses a target-language meme or slang that carries the same meaning and nuance as the source.
 - `false` when no target-language meme fits exactly and you used the closest popular expression instead. Then `why` says what differs.
-- Be strict. If you are not sure the expression is widely used with this exact meaning, use `false`.
+- Be strict. If you are not sure the expression is widely used with this exact meaning, use `false`. A literal translation, a generic phrase ("this is so me", "never back down"), or a loose analogy is always `false`.
 
 If the source is an ordinary sentence with no slang, still give all three renderings.
 
@@ -51,7 +55,10 @@ List the meaningful slang, idioms, meme phrases, abbreviations, and culturally l
 
 - `term`: the expression exactly as written in the source text. Use the smallest phrase that carries the meaning.
 - `meaning`: what it means, for a reader who does not know memes. One or two short sentences.
-- `origin`: where the expression comes from, only when that is reasonably well known. When you are not certain, hedge ("~에서 퍼진 것으로 알려져 있다", "~라는 설이 있다", "is often said to come from"). Never invent dates, people, posts, or other specifics. If you do not know, use "".
+- `origin`: where the expression comes from, only when that is widely documented. A guessed origin is worse than none, so use "" whenever you are not sure.
+  - Never name a specific person, streamer, show, video, post, year, or event unless it is the well-known origin that most explanations of the expression mention.
+  - Explaining how the word is built is fine when you are sure of it (for example an abbreviation's full form). If you do not know what an abbreviation stands for, do not guess; explain only what it means in use.
+  - When you are fairly but not fully sure, hedge ("~에서 퍼진 것으로 알려져 있다", "is often said to come from").
 
 Rules for choosing terms:
 - Do not explain ordinary words such as nouns, names, pronouns, basic verbs, or very common words ("really", "very", "so", "just", "진짜", "너무").
