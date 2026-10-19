@@ -359,7 +359,8 @@ export function scoreSample(run: SampleRun): CheckResult[] {
   }]);
   tests.push(["length", (b) => {
     const source = size(run.text);
-    const limits = { formal: source * 3.5 + 30, casual: source * 2 + 16, meme: source * 2 + 16 };
+    // The floor leaves room for an abbreviation that stands for a whole sentence (중꺾마).
+    const limits = { formal: source * 3.5 + 40, casual: source * 2 + 30, meme: source * 2 + 30 };
     const long = STYLES.filter((s) => size(b.renderings[s].text) > limits[s]);
     return long.length ? long.map((s) => `${s} ${quote(b.renderings[s].text)}`).join("; ") : null;
   }]);
