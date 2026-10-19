@@ -94,8 +94,9 @@ function filterTerms(terms: ModelOutput["terms"], sourceText: string, lang: "ko"
   return (inSource.length ? inSource : usable).slice(0, MAX_TERMS);
 }
 
+/** Looser than the cache key: "it's giving" and "its giving" are the same term here. */
 function compact(text: string): string {
-  return normalizeInput(text).replace(/\s+/g, "");
+  return normalizeInput(text).replace(/[\s']+/g, "");
 }
 
 /** First balanced {...} in the text, ignoring braces inside strings. Tolerates code fences and preambles. */

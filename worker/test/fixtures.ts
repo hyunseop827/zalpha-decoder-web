@@ -13,6 +13,13 @@ export function koOutput(): ModelOutput {
   };
 }
 
+/** koOutput() with these terms. Meanings are Korean so they pass the en-ko language check. */
+export function koOutputWithTerms(...terms: string[]): ModelOutput {
+  const out = koOutput();
+  out.terms = terms.map((term) => ({ term, meaning: `'${term}'라는 표현을 쓴 것이다.`, origin: "" }));
+  return out;
+}
+
 /** Adapter that replays canned replies and counts calls. */
 export class FakeAdapter implements ModelAdapter {
   readonly provider = "workers-ai" as const;

@@ -2,14 +2,24 @@ import { describe, expect, it } from "vitest";
 import { detectDirection, isMostlyLanguage, looksLikeContactInfo, normalizeInput } from "../text";
 
 describe("normalizeInput", () => {
-  it("merges case, punctuation, and apostrophe variants", () => {
-    expect(normalizeInput("It's GIVING!!")).toBe("its giving");
-    expect(normalizeInput("it’s giving")).toBe("its giving");
-    expect(normalizeInput("  its   giving. ")).toBe("its giving");
+  it("merges case, sentence punctuation, and curly apostrophes", () => {
+    expect(normalizeInput("It's GIVING!!")).toBe("it's giving");
+    expect(normalizeInput("it’s giving")).toBe("it's giving");
+    expect(normalizeInput("itʼs giving…")).toBe("it's giving");
+    expect(normalizeInput("  it's   giving. ")).toBe("it's giving");
   });
 
-  it("collapses long character runs", () => {
+  it("drops quote marks but keeps apostrophes inside words", () => {
+    expect(normalizeInput('"no cap"')).toBe("no cap");
+    expect(normalizeInput("‘no cap’")).toBe("no cap");
+    expect(normalizeInput("'no cap'")).toBe("no cap");
+    expect(normalizeInput("「킹받네」")).toBe("킹받네");
+    expect(normalizeInput("y'all")).toBe("y'all");
+  });
+
+  it("collapses long letter runs", () => {
     expect(normalizeInput("ㅋㅋㅋㅋㅋ 킹받네")).toBe("ㅋㅋ 킹받네");
+    expect(normalizeInput("ㅠㅠㅠㅠ")).toBe("ㅠㅠ");
     expect(normalizeInput("soooo mid")).toBe("soo mid");
   });
 
@@ -21,9 +31,42 @@ describe("normalizeInput", () => {
     expect(normalizeInput("ＮＯ ＣＡＰ 💀")).toBe("no cap 💀");
   });
 
-  it("turns other punctuation into spaces", () => {
+  it("turns sentence punctuation and word hyphens into spaces", () => {
     expect(normalizeInput("low-key... cooked?!")).toBe("low key cooked");
     expect(normalizeInput("가자~~")).toBe("가자");
+    expect(normalizeInput("가자～")).toBe("가자");
+    expect(normalizeInput("no cap, fr.")).toBe("no cap fr");
+  });
+
+  it.each([
+    ["1000 dollars", "100 dollars"],
+    ["10000 won", "1000 won"],
+    ["1.5k", "15k"],
+    ["ok :)", "ok :("],
+    ["i love you <3", "i love you </3"],
+    ["he'll no", "hell no"],
+    ["we're cooked", "were cooked"],
+    ["-_-", "-.-"],
+  ])("keeps %s and %s apart", (a, b) => {
+    expect(normalizeInput(a)).not.toBe(normalizeInput(b));
+  });
+
+  it.each([
+    ["NO CAP", "no cap"],
+    ["no cap!!!", "no cap"],
+    ["no    cap", "no cap"],
+    ["noooo cap", "nooo cap"],
+    ["“no cap”", '"no cap"'],
+    ["He’ll no", "he'll no"],
+    ["ㅋㅋㅋㅋㅋㅋ", "ㅋㅋㅋ"],
+  ])("still merges %s and %s", (a, b) => {
+    expect(normalizeInput(a)).toBe(normalizeInput(b));
+  });
+
+  it("does not collapse repeated digits or emoticon symbols", () => {
+    expect(normalizeInput("1000")).toBe("1000");
+    expect(normalizeInput("777")).toBe("777");
+    expect(normalizeInput("<3 :)")).toBe("<3 :)");
   });
 });
 
@@ -49,10 +92,44 @@ describe("isMostlyLanguage", () => {
 });
 
 describe("looksLikeContactInfo", () => {
-  it.each(["call me 010-1234-5678", "mail a@b.com", "see https://x.y", "go to example.com"])("flags %s", (t) => {
+  it.each([
+    "call me 010-1234-5678",
+    "010.1234.5678",
+    "010_1234_5678",
+    "010 1234 5678",
+    "(010) 1234 5678",
+    "010/1234/5678",
+    "+82 10 1234 5678",
+    "01012345678",
+    "mail a@b.com",
+    "foo(at)gmail(dot)com",
+    "foo [at] gmail [dot] com",
+    "foo at gmail dot com",
+    "foo AT gmail DOT com",
+    "foo at gmail.com",
+    "foo 골뱅이 gmail 닷 com",
+    "dm @my_handle",
+    "@my.handle",
+    "see https://x.y",
+    "go to example.com",
+  ])("flags %s", (t) => {
     expect(looksLikeContactInfo(t)).toBe(true);
   });
-  it.each(["no cap", "6 7", "2024년 최고"])("allows %s", (t) => {
+
+  it.each([
+    "no cap",
+    "6 7",
+    "2024년 최고",
+    "24/7",
+    "it's giving",
+    "1000 dollars",
+    "chat at the mall",
+    "look at me",
+    "@ me",
+    "@me",
+    "10시 30분",
+    "i love you <3",
+  ])("allows %s", (t) => {
     expect(looksLikeContactInfo(t)).toBe(false);
   });
 });

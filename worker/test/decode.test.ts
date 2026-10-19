@@ -1,48 +1,70 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
-import { type DecodeDeps, handleDecode } from "../handle-decode";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type DecodeDeps, handleDecode, parseLimit } from "../handle-decode";
 import { inputKeys } from "../keys";
 import { ProviderError } from "../providers";
-import { POPULAR_KEY, rebuildPopular } from "../popular";
+import { POPULAR_KEY, cleanupExpired, handlePopular, runCron } from "../popular";
 import { normalizeInput } from "../text";
-import { FakeAdapter, koOutput } from "./fixtures";
+import { FakeAdapter, koOutput, koOutputWithTerms } from "./fixtures";
 
-const NOW = new Date("2026-10-18T03:00:00Z");
+const NOW = new Date("2026-10-18T03:00:00Z"); // KST 2026-10-18 12:00
+const IP = "203.0.113.7";
 
-function deps(adapter: FakeAdapter, human = true): DecodeDeps {
+function deps(adapter: FakeAdapter, human = true, at = NOW): DecodeDeps {
   return {
     createAdapter: () => adapter,
     verifyTurnstile: async () => ({ ok: human, reason: human ? "ok" : "missing" }),
-    now: () => NOW,
+    now: () => at,
   };
 }
 
-async function decode(body: unknown, d: DecodeDeps, headers: Record<string, string> = {}) {
+async function decode(body: unknown, d: DecodeDeps, headers: Record<string, string> = {}, vars: Partial<Env> = {}) {
   const ctx = createExecutionContext();
   const req = new Request("https://zalpha.test/api/decode", {
     method: "POST",
-    headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7", ...headers },
+    headers: { "content-type": "application/json", "cf-connecting-ip": IP, ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
-  const res = await handleDecode(req, env, ctx, d);
+  const res = await handleDecode(req, { ...env, ...vars }, ctx, d);
   await waitOnExecutionContext(ctx);
   return res;
 }
 
-async function counts() {
-  const total = await env.DB.prepare("SELECT key, total, listable FROM term_counts").all();
-  const daily = await env.DB.prepare("SELECT day, key, n FROM daily_counts").all();
-  return { total: total.results, daily: daily.results };
+/** A miss from `ip` whose model reply lists `terms`. */
+function say(text: string, terms: string[], ip = IP, at = NOW, vars: Partial<Env> = {}) {
+  const adapter = new FakeAdapter([koOutputWithTerms(...terms)]);
+  return decode({ text, turnstileToken: "t" }, deps(adapter, true, at), { "cf-connecting-ip": ip }, vars);
+}
+
+/** A request for already-cached text from `ip` (the adapter must never run). */
+function again(text: string, ip = IP, at = NOW) {
+  return decode({ text, turnstileToken: "t" }, deps(new FakeAdapter([new Error("unexpected model call")]), true, at), {
+    "cf-connecting-ip": ip,
+  });
+}
+
+async function expressions() {
+  const counts = await env.DB.prepare(
+    "SELECT display, direction, total, listable FROM expression_counts ORDER BY first_seen, display",
+  ).all();
+  const daily = await env.DB.prepare(
+    "SELECT d.day, e.display, d.n FROM expression_daily d JOIN expression_counts e ON e.key = d.key ORDER BY d.day, e.display",
+  ).all();
+  return { counts: counts.results, daily: daily.results };
+}
+
+async function rows(table: string) {
+  return (await env.DB.prepare(`SELECT * FROM ${table}`).all<Record<string, unknown>>()).results;
 }
 
 beforeEach(async () => {
   const { keys } = await env.CACHE.list();
   await Promise.all(keys.map((k) => env.CACHE.delete(k.name)));
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM term_counts"),
-    env.DB.prepare("DELETE FROM daily_counts"),
-    env.DB.prepare("DELETE FROM rate_limits"),
-  ]);
+  await env.DB.batch(
+    ["term_counts", "daily_counts", "rate_limits", "expression_counts", "expression_daily", "expression_seen", "ai_daily"].map(
+      (t) => env.DB.prepare(`DELETE FROM ${t}`),
+    ),
+  );
 });
 
 describe("POST /api/decode", () => {
@@ -57,23 +79,30 @@ describe("POST /api/decode", () => {
     expect(body.cached).toBe(false);
 
     // Different spelling, same normalized key.
-    const second = await decode({ text: "its giving main character energy!!", turnstileToken: "t" }, deps(adapter));
+    const second = await decode({ text: "IT’S GIVING main character energy!!", turnstileToken: "t" }, deps(adapter));
     expect(second.headers.get("x-cache")).toBe("HIT");
     expect(((await second.json()) as Record<string, any>).cached).toBe(true);
     expect(adapter.calls).toBe(1);
 
-    const c = await counts();
-    expect(c.total).toEqual([expect.objectContaining({ total: 2, listable: 1 })]);
-    expect(c.daily).toEqual([expect.objectContaining({ day: "2026-10-18", n: 2 })]);
+    // The expression is counted, once: same person, same Korean day.
+    const e = await expressions();
+    expect(e.counts).toEqual([{ display: "it's giving", direction: "en-ko", total: 1, listable: 1 }]);
+    expect(e.daily).toEqual([{ day: "2026-10-18", display: "it's giving", n: 1 }]);
+    // Whole sentences are no longer counted.
+    expect(await rows("term_counts")).toEqual([]);
+    expect(await rows("daily_counts")).toEqual([]);
   });
 
-  it("serves a hit without a valid token but does not count it", async () => {
+  it("counts a hit from another person only with a valid token", async () => {
     const adapter = new FakeAdapter([koOutput()]);
-    await decode({ text: "no cap", turnstileToken: "t" }, deps(adapter));
-    const hit = await decode({ text: "no cap" }, deps(adapter, false));
+    await decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter));
+    const hit = await decode({ text: "it's giving" }, deps(adapter, false), { "cf-connecting-ip": "198.51.100.1" });
     expect(hit.status).toBe(200);
     expect(hit.headers.get("x-cache")).toBe("HIT");
-    expect((await counts()).total).toEqual([expect.objectContaining({ total: 1 })]);
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ total: 1 })]);
+
+    await decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), { "cf-connecting-ip": "198.51.100.1" });
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ total: 2 })]);
   });
 
   it("requires Turnstile on a miss", async () => {
@@ -84,19 +113,109 @@ describe("POST /api/decode", () => {
     expect(adapter.calls).toBe(0);
   });
 
-  it("enforces the daily limit per IP hash (DAILY_LIMIT=3 in tests)", async () => {
+  it("enforces the daily limit per person (DAILY_LIMIT=3 in tests), resetting at Korean midnight", async () => {
     const adapter = new FakeAdapter([koOutput()]);
     for (const text of ["a one", "a two", "a three"]) {
       expect((await decode({ text, turnstileToken: "t" }, deps(adapter))).status).toBe(200);
     }
     const blocked = await decode({ text: "a four", turnstileToken: "t" }, deps(adapter));
     expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("retry-after")).toBe(String(21 * 3600));
+    expect(((await blocked.json()) as any).error.code).toBe("daily_limit");
+    expect(blocked.headers.get("retry-after")).toBe(String(12 * 3600)); // KST 12:00 → midnight
     // Another IP is unaffected, and cache hits never count against the limit.
     expect((await decode({ text: "a four", turnstileToken: "t" }, deps(adapter), { "cf-connecting-ip": "198.51.100.1" })).status).toBe(200);
     expect((await decode({ text: "a one", turnstileToken: "t" }, deps(adapter))).status).toBe(200);
-    const rows = await env.DB.prepare("SELECT ip_hash FROM rate_limits").all<{ ip_hash: string }>();
-    expect(rows.results.every((r) => /^[0-9a-f]{32}$/.test(r.ip_hash))).toBe(true);
+    const limits = await env.DB.prepare("SELECT day, ip_hash FROM rate_limits").all<{ day: string; ip_hash: string }>();
+    expect(limits.results.every((r) => /^[0-9a-f]{32}$/.test(r.ip_hash) && r.day === "2026-10-18")).toBe(true);
+
+    // 23:59 KST is still the same day; 00:00 KST (15:00 UTC) is a new one.
+    const late = await decode({ text: "a five", turnstileToken: "t" }, deps(adapter, true, new Date("2026-10-18T14:59:00Z")));
+    expect(late.status).toBe(429);
+    expect(late.headers.get("retry-after")).toBe("60");
+    const nextDay = await decode({ text: "a five", turnstileToken: "t" }, deps(adapter, true, new Date("2026-10-18T15:00:00Z")));
+    expect(nextDay.status).toBe(200);
+  });
+
+  it("treats an IPv6 /64 as one person", async () => {
+    const adapter = new FakeAdapter([koOutput()]);
+    const from = (text: string, ip: string) => decode({ text, turnstileToken: "t" }, deps(adapter), { "cf-connecting-ip": ip });
+    expect((await from("v6 one", "2001:db8:1:2::a")).status).toBe(200);
+    expect((await from("v6 two", "2001:db8:1:2::b")).status).toBe(200);
+    expect((await from("v6 three", "2001:0db8:0001:0002:ffff::1")).status).toBe(200);
+    expect((await from("v6 four", "2001:db8:1:2:3:4:5:6")).status).toBe(429);
+    expect((await from("v6 four", "2001:db8:1:3::1")).status).toBe(200);
+  });
+
+  it("pauses new decodes with DAILY_LIMIT=0 but still serves and counts hits", async () => {
+    await say("no cap fr", ["no cap"]);
+    let turnstileCalls = 0;
+    const adapter = new FakeAdapter([koOutput()]);
+    const spy: DecodeDeps = {
+      ...deps(adapter),
+      verifyTurnstile: async () => {
+        turnstileCalls++;
+        return { ok: true, reason: "ok" };
+      },
+    };
+    const paused = { DAILY_LIMIT: "0" };
+
+    const miss = await decode({ text: "something new", turnstileToken: "t" }, spy, {}, paused);
+    expect(miss.status).toBe(503);
+    expect(((await miss.json()) as any).error.code).toBe("new_decodes_paused");
+    expect(adapter.calls).toBe(0);
+    expect(turnstileCalls).toBe(0);
+
+    const hit = await decode({ text: "no cap fr", turnstileToken: "t" }, spy, { "cf-connecting-ip": "198.51.100.1" }, paused);
+    expect(hit.status).toBe(200);
+    expect(hit.headers.get("x-cache")).toBe("HIT");
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ display: "no cap", total: 2 })]);
+  });
+
+  it("also pauses with GLOBAL_DAILY_LIMIT=0", async () => {
+    const adapter = new FakeAdapter([koOutput()]);
+    const res = await decode({ text: "no cap", turnstileToken: "t" }, deps(adapter), {}, { GLOBAL_DAILY_LIMIT: "0" });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).error.code).toBe("new_decodes_paused");
+    expect(adapter.calls).toBe(0);
+  });
+
+  it("stops at the global daily model-call cap and resets at UTC midnight", async () => {
+    const cap = { GLOBAL_DAILY_LIMIT: "2" };
+    const adapter = new FakeAdapter([koOutput()]);
+    const run = (text: string, ip: string, at = NOW) =>
+      decode({ text, turnstileToken: "t" }, deps(adapter, true, at), { "cf-connecting-ip": ip }, cap);
+
+    expect((await run("g one", IP)).status).toBe(200);
+    expect((await run("g two", IP)).status).toBe(200);
+    const capped = await run("g three", "198.51.100.1");
+    expect(capped.status).toBe(503);
+    expect(((await capped.json()) as any).error.code).toBe("daily_cap_reached");
+    expect(capped.headers.get("retry-after")).toBe(String(21 * 3600)); // 03:00 UTC → midnight UTC
+    expect(adapter.calls).toBe(2);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+    // The capped request gave its per-person slot back.
+    const limits = await env.DB.prepare("SELECT n FROM rate_limits ORDER BY n").all<{ n: number }>();
+    expect(limits.results.map((r) => r.n)).toEqual([0, 2]);
+
+    // Cache hits are still served.
+    expect((await run("g one", "198.51.100.1")).status).toBe(200);
+    expect(adapter.calls).toBe(2);
+
+    // 00:30 UTC next day (09:30 KST): a fresh allocation.
+    expect((await run("g three", "198.51.100.1", new Date("2026-10-19T00:30:00Z"))).status).toBe(200);
+    expect(adapter.calls).toBe(3);
+  });
+
+  it("counts a retry against the cap and skips it when the cap is full", async () => {
+    const bad = koOutput();
+    bad.renderings.formal.text = "This is English.";
+    const adapter = new FakeAdapter([bad, koOutput()]);
+    const res = await decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { GLOBAL_DAILY_LIMIT: "1" });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).error.code).toBe("daily_cap_reached");
+    expect(res.headers.get("retry-after")).toBe(String(21 * 3600));
+    expect(adapter.calls).toBe(1);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
   });
 
   it("retries once on an invalid reply, then succeeds", async () => {
@@ -106,6 +225,17 @@ describe("POST /api/decode", () => {
     const res = await decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter));
     expect(res.status).toBe(200);
     expect(adapter.calls).toBe(2);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+  });
+
+  it("shows contact-like input but never caches or counts it", async () => {
+    const text = "text me at 010-1234-5678 no cap";
+    const res = await say(text, ["no cap"]);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).renderings).toBeTruthy();
+    const { cacheKey } = await inputKeys("en-ko", normalizeInput(text));
+    expect(await env.CACHE.get(cacheKey)).toBeNull();
+    expect((await expressions()).counts).toEqual([]);
   });
 
   it("returns 502 after two invalid replies and caches nothing", async () => {
@@ -115,7 +245,7 @@ describe("POST /api/decode", () => {
     expect(adapter.calls).toBe(2);
     const { cacheKey } = await inputKeys("en-ko", normalizeInput("it's giving"));
     expect(await env.CACHE.get(cacheKey)).toBeNull();
-    expect((await counts()).total).toEqual([]);
+    expect((await expressions()).counts).toEqual([]);
   });
 
   it("does not retry when the free quota is used up", async () => {
@@ -138,12 +268,14 @@ describe("POST /api/decode", () => {
     const res = await decode({ text: "킹받네", direction: "ko-en", turnstileToken: "t" }, deps(adapter));
     expect(res.status).toBe(200);
     expect(((await res.json()) as any).direction).toBe("ko-en");
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ display: "킹받네", direction: "ko-en" })]);
   });
 
   it.each([
     [{ text: "" }, 400],
     [{ text: "x".repeat(201) }, 400],
     [{ text: "hi", direction: "ja-ko" }, 400],
+    [{ text: "?!..." }, 400],
     ["{not json", 400],
   ])("rejects bad input %#", async (body, status) => {
     expect((await decode(body, deps(new FakeAdapter([koOutput()])))).status).toBe(status);
@@ -159,40 +291,202 @@ describe("POST /api/decode", () => {
     const res = await handleDecode(req, { ...env, ALLOWED_ORIGINS: "https://zalphadecoder.com" }, ctx, deps(new FakeAdapter([])));
     expect(res.status).toBe(403);
   });
+});
 
-  it("marks inputs with caution or contact info as unlistable", async () => {
-    const cautious = koOutput();
+describe("parseLimit", () => {
+  it.each([
+    ["30", 30],
+    [" 12 ", 12],
+    ["0", 0],
+    ["", 30],
+    [undefined, 30],
+    ["abc", 30],
+    ["-1", 30],
+    ["1.5", 30],
+  ])("%s → %s", (value, expected) => {
+    expect(parseLimit(value, 30)).toBe(expected);
+  });
+});
+
+describe("expression counts", () => {
+  it("counts each expression at most once per person per Korean day", async () => {
+    await say("it's giving main character energy", ["it's giving"]);
+    await say("this fit? it's giving", ["it's giving"]); // same person, another sentence
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ total: 1 })]);
+
+    await say("it's giving rich auntie", ["it's giving"], "198.51.100.1"); // another person
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ total: 2 })]);
+
+    await again("it's giving main character energy", IP, new Date("2026-10-18T14:30:00Z")); // 23:30 KST
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ total: 2 })]);
+
+    await again("it's giving main character energy", IP, new Date("2026-10-18T15:30:00Z")); // 00:30 KST, next day
+    const e = await expressions();
+    expect(e.counts).toEqual([{ display: "it's giving", direction: "en-ko", total: 3, listable: 1 }]);
+    expect(e.daily).toEqual([
+      { day: "2026-10-18", display: "it's giving", n: 2 },
+      { day: "2026-10-19", display: "it's giving", n: 1 },
+    ]);
+  });
+
+  it("adds up one expression across different sentences and keeps the first-seen spelling", async () => {
+    await say("no cap that was fire", ["No cap"], "10.0.0.1");
+    await say("this is no cap", ["no cap"], "10.0.0.2");
+    await say("NO CAP bro", ["NO CAP"], "10.0.0.3");
+    expect((await expressions()).counts).toEqual([{ display: "No cap", direction: "en-ko", total: 3, listable: 1 }]);
+  });
+
+  it("counts every distinct expression in a sentence once", async () => {
+    await say("no cap fr fr", ["no cap", "fr"]);
+    expect((await expressions()).counts).toEqual([
+      expect.objectContaining({ display: "fr", total: 1 }),
+      expect.objectContaining({ display: "no cap", total: 1 }),
+    ]);
+  });
+
+  it("counts nothing for a sentence without expressions", async () => {
+    await say("hello there", []);
+    expect((await expressions()).counts).toEqual([]);
+    expect(await rows("expression_seen")).toEqual([]);
+  });
+
+  it("skips a sentence with a caution or contact info without hiding its expressions", async () => {
+    const cautious = koOutputWithTerms("no cap", "rude words");
     cautious.caution = "원문의 욕설을 순화했다.";
-    await decode({ text: "rude words", turnstileToken: "t" }, deps(new FakeAdapter([cautious])));
-    await decode({ text: "text me 010-1234-5678", turnstileToken: "t" }, deps(new FakeAdapter([koOutput()])));
-    const rows = (await counts()).total as { listable: number }[];
-    expect(rows.map((r) => r.listable)).toEqual([0, 0]);
+    await decode({ text: "no cap rude words", turnstileToken: "t" }, deps(new FakeAdapter([cautious])));
+    await say("text me 010-1234-5678 lowkey", ["lowkey"], "10.0.0.1"); // contact info in the sentence
+    await say("slay 2025-12-25 was fire", ["slay"], "10.0.0.2"); // a date reads as a phone number
+    expect((await expressions()).counts).toEqual([]);
+    expect(await rows("expression_seen")).toEqual([]);
+
+    // Clean sentences still count them, listable, and the same person isn't "already seen".
+    await say("no cap fr", ["no cap"]);
+    await say("lowkey tired", ["lowkey"], "10.0.0.1");
+    await say("you slay", ["slay"], "10.0.0.2");
+    // A flagged sentence after that adds nothing and takes nothing away.
+    await say("no cap 010-1234-5678", ["no cap"], "10.0.0.3");
+    await again("no cap rude words", "10.0.0.4"); // the cached cautioned result, replayed on a hit
+    expect((await expressions()).counts).toEqual([
+      { display: "lowkey", direction: "en-ko", total: 1, listable: 1 },
+      { display: "no cap", direction: "en-ko", total: 1, listable: 1 },
+      { display: "slay", direction: "en-ko", total: 1, listable: 1 },
+    ]);
+  });
+
+  it("marks an expression unlistable for good when the term itself looks like contact info", async () => {
+    await say("slide into my dms", ["@my_handle"], "10.0.0.1");
+    await say("hmu", ["@my_handle"], "10.0.0.2");
+    expect((await expressions()).counts).toEqual([
+      { display: "@my_handle", direction: "en-ko", total: 2, listable: 0 },
+    ]);
+  });
+
+  it("logs how many expressions were counted vs already seen, and why a hit wasn't counted", async () => {
+    const spy = vi.spyOn(console, "log");
+    try {
+      await say("no cap fr fr", ["no cap", "fr"]);
+      await say("no cap bro", ["no cap", "bro"]);
+      await decode({ text: "no cap bro" }, deps(new FakeAdapter([]), false), { "cf-connecting-ip": "198.51.100.1" });
+      await say("no cap 010-1234-5678", ["no cap"], "198.51.100.2");
+      const events = spy.mock.calls
+        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+        .filter((e) => e.event === "count");
+      expect(events).toEqual([
+        expect.objectContaining({ cache: "miss", expressions: 2, counted: 2, already_seen: 0, turnstile: "ok" }),
+        expect.objectContaining({ cache: "miss", expressions: 2, counted: 1, already_seen: 1, turnstile: "ok" }),
+        expect.objectContaining({ cache: "hit", counted: 0, turnstile: "missing" }),
+        expect.objectContaining({ cache: "miss", expressions: 1, counted: 0, already_seen: 0, skipped: "contact_info" }),
+      ]);
+      expect(JSON.stringify(events)).not.toContain(IP);
+      expect(JSON.stringify(events)).not.toContain("no cap");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stores only the per-day seen hash, never the IP or the input sentence", async () => {
+    await say("it's giving main character energy", ["it's giving"], "2001:db8:1:2::a");
+    const seen = await rows("expression_seen");
+    expect(seen).toEqual([{ day: "2026-10-18", seen: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
+
+    const tables = ["expression_counts", "expression_daily", "expression_seen", "ai_daily", "rate_limits"];
+    const dump = JSON.stringify(await Promise.all(tables.map(rows)));
+    expect(dump).not.toContain("2001:db8");
+    expect(dump).not.toContain("main character");
   });
 });
 
 describe("popular cron", () => {
-  it("ranks the last 7 days, skips unlistable and rare entries, and clears old IP rows", async () => {
-    const adapter = new FakeAdapter([koOutput()]);
+  it("ranks expressions of the last 7 KST days, skips unlistable and rare ones, and clears old rows", async () => {
     let ip = 0;
-    const hit = (text: string, n: number) =>
-      Promise.all(
-        Array.from({ length: n }, () =>
-          decode({ text, turnstileToken: "t" }, deps(adapter), { "cf-connecting-ip": `10.0.0.${++ip}` }),
-        ),
-      );
-    await hit("no cap", 1);
-    await hit("no cap", 3); // 4 total
-    await hit("it's giving", 2);
-    await hit("only once", 1); // below POPULAR_MIN_COUNT=2
-    await env.DB.prepare("UPDATE term_counts SET listable = 0 WHERE display = 'it''s giving'").run();
-    await env.DB.prepare("INSERT INTO daily_counts (day, key, n) SELECT '2026-10-01', key, 99 FROM term_counts WHERE display = 'only once'").run();
-    await env.DB.prepare("INSERT INTO rate_limits (day, ip_hash, n) VALUES ('2026-10-17', 'old', 5)").run();
+    const from = (sentences: string[], term: string, at = NOW) =>
+      Promise.all(sentences.map((s) => say(s, [term], `10.0.0.${++ip}`, at)));
 
-    const payload = await rebuildPopular(env, NOW);
-    expect(payload.items).toEqual([{ text: "no cap", direction: "en-ko", count: 4 }]);
+    await from(["no cap that was fire", "no cap fr", "this is no cap", "no cap bro"], "no cap");
+    await from(["slay queen", "you slay"], "slay", new Date("2026-10-18T00:00:00Z"));
+    await from(["bet see you", "ok bet"], "bet", new Date("2026-10-18T01:00:00Z")); // ties with slay, seen later
+    await from(["it's giving rich", "it's giving cozy"], "it's giving");
+    await from(["only once"], "only once");
+    await env.DB.prepare("UPDATE expression_counts SET listable = 0 WHERE display = 'it''s giving'").run();
+    // Outside the window: 2026-10-12 KST is the oldest day that counts on 2026-10-18.
+    await env.DB.prepare(
+      "INSERT INTO expression_daily (day, key, n) SELECT '2026-10-11', key, 99 FROM expression_counts WHERE display = 'only once'",
+    ).run();
+    // Rows the cleanup should drop (and keep).
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO rate_limits (day, ip_hash, n) VALUES ('2026-10-17', 'old', 5)"),
+      env.DB.prepare("INSERT INTO expression_seen (day, seen) VALUES ('2026-10-17', 'old')"),
+      env.DB.prepare("INSERT INTO expression_daily (day, key, n) VALUES ('2026-07-01', 'en-ko:old', 1)"),
+      env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-10', 5), ('2026-10-12', 5)"),
+      // Nobody counted it for 91 days: deleted. 89 days: kept.
+      env.DB.prepare(
+        "INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen) VALUES ('en-ko:stale', 'en-ko', 'stale', 9, 1, ?1, ?1), ('en-ko:quiet', 'en-ko', 'quiet', 9, 1, ?2, ?2)",
+      ).bind(Math.floor(NOW.getTime() / 1000) - 91 * 86400, Math.floor(NOW.getTime() / 1000) - 89 * 86400),
+    ]);
+
+    const payload = await runCron(env, NOW);
+    expect(payload).toEqual({
+      generated_at: NOW.toISOString(),
+      window_days: 7,
+      items: [
+        { text: "no cap", direction: "en-ko", count: 4 },
+        { text: "bet", direction: "en-ko", count: 2 },
+        { text: "slay", direction: "en-ko", count: 2 },
+      ],
+    });
     expect(JSON.parse((await env.CACHE.get(POPULAR_KEY))!)).toEqual(payload);
+    expect(await (await handlePopular(env)).json()).toEqual(payload);
 
-    const ipRows = await env.DB.prepare("SELECT DISTINCT day FROM rate_limits").all<{ day: string }>();
-    expect(ipRows.results.map((r) => r.day)).toEqual(["2026-10-18"]);
+    const days = async (table: string) =>
+      (await env.DB.prepare(`SELECT DISTINCT day FROM ${table} ORDER BY day`).all<{ day: string }>()).results.map((r) => r.day);
+    expect(await days("rate_limits")).toEqual(["2026-10-18"]);
+    expect(await days("expression_seen")).toEqual(["2026-10-18"]);
+    expect(await days("expression_daily")).toEqual(["2026-10-11", "2026-10-18"]);
+    expect(await days("ai_daily")).toEqual(["2026-10-12", "2026-10-18"]);
+    const kept = (await env.DB.prepare("SELECT display FROM expression_counts WHERE display IN ('stale', 'quiet')").all()).results;
+    expect(kept).toEqual([{ display: "quiet" }]);
+  });
+
+  it("returns an empty list before the first rebuild", async () => {
+    expect(await (await handlePopular(env)).json()).toEqual({ generated_at: null, window_days: 7, items: [] });
+  });
+
+  it("keeps cleaning up when one statement fails", async () => {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO rate_limits (day, ip_hash, n) VALUES ('2026-10-17', 'old', 5)"),
+      env.DB.prepare("INSERT INTO expression_seen (day, seen) VALUES ('2026-10-17', 'old')"),
+      env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-01', 5)"),
+    ]);
+    const failing = {
+      prepare: (sql: string) =>
+        sql.includes("expression_seen")
+          ? { bind: () => ({ run: () => Promise.reject(new Error("boom")) }) }
+          : env.DB.prepare(sql),
+    } as unknown as D1Database;
+
+    await cleanupExpired({ ...env, DB: failing }, NOW);
+    expect(await rows("rate_limits")).toEqual([]);
+    expect(await rows("ai_daily")).toEqual([]);
+    expect(await rows("expression_seen")).toHaveLength(1); // the failed one
   });
 });

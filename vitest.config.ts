@@ -20,6 +20,7 @@ export default defineConfig({
           TURNSTILE_SECRET_KEY: "test-secret",
           IP_HASH_SECRET: "test-ip-secret",
           DAILY_LIMIT: "3",
+          GLOBAL_DAILY_LIMIT: "100",
           POPULAR_MIN_COUNT: "2",
           DEBUG_META: "0",
         },

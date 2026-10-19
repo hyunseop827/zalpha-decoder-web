@@ -1,13 +1,16 @@
+import { daysBefore, kstDay, utcDay } from "./day";
 import { json } from "./http";
 import { log } from "./log";
-import { utcDay } from "./text";
 
 export const POPULAR_KEY = "popular.json";
 const WINDOW_DAYS = 7;
 const TOP_N = 10;
 const DAILY_RETENTION_DAYS = 90; // kept for the later day/week/month tabs
+const AI_DAILY_RETENTION_DAYS = 7;
+const EXPRESSION_RETENTION_DAYS = 90;
 
 export interface PopularItem {
+  /** The expression as first seen (a model-returned term like "no cap"), not a whole input. */
   text: string;
   direction: string;
   count: number;
@@ -19,25 +22,60 @@ export interface PopularPayload {
   items: PopularItem[];
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+/** Cron (hourly): cleanup first, so a failing rebuild never keeps finished-day IP-derived rows around. */
+export async function runCron(env: Env, now: Date): Promise<PopularPayload> {
+  await cleanupExpired(env, now);
+  return rebuildPopular(env, now);
+}
 
 /**
- * Cron (hourly): top 10 inputs of the last 7 UTC days (today included) → KV popular.json.
- * Entries flagged unlistable (caution set, contact info) and entries below
- * POPULAR_MIN_COUNT are left out. Also deletes IP-hash rows from finished days.
+ * Deletes rows whose time is up: per-person limit and dedupe rows from finished KST days,
+ * expression_daily past 90 days, expressions nobody counted for 90 days (owner decision
+ * 2026-10-19), ai_daily past 7 days. Each statement runs on its own
+ * (not one batch, which is a single transaction) so one failure doesn't stop the rest.
+ */
+export async function cleanupExpired(env: Env, now: Date): Promise<void> {
+  const today = kstDay(now);
+  const steps: [table: string, sql: string, before: string | number][] = [
+    ["rate_limits", `DELETE FROM rate_limits WHERE day < ?1`, today],
+    ["expression_seen", `DELETE FROM expression_seen WHERE day < ?1`, today],
+    ["expression_daily", `DELETE FROM expression_daily WHERE day < ?1`, kstDay(daysBefore(now, DAILY_RETENTION_DAYS))],
+    ["ai_daily", `DELETE FROM ai_daily WHERE day < ?1`, utcDay(daysBefore(now, AI_DAILY_RETENTION_DAYS))],
+    [
+      "expression_counts",
+      `DELETE FROM expression_counts WHERE last_seen < ?1`,
+      Math.floor(daysBefore(now, EXPRESSION_RETENTION_DAYS).getTime() / 1000),
+    ],
+  ];
+  const deleted: Record<string, number | "failed"> = {};
+  for (const [table, sql, before] of steps) {
+    try {
+      deleted[table] = (await env.DB.prepare(sql).bind(before).run()).meta.changes;
+    } catch (err) {
+      deleted[table] = "failed";
+      log("cleanup_error", { table, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  log("cleanup", { today, deleted });
+}
+
+/**
+ * Top 10 expressions of the last 7 KST days (today included) → KV popular.json.
+ * Expressions flagged unlistable (contact info in the term, manual block) and those below
+ * POPULAR_MIN_COUNT are left out. Ties go to the most recently seen.
  */
 export async function rebuildPopular(env: Env, now: Date): Promise<PopularPayload> {
-  const since = utcDay(new Date(now.getTime() - (WINDOW_DAYS - 1) * DAY_MS));
+  const since = kstDay(daysBefore(now, WINDOW_DAYS - 1));
   const minCount = Math.max(1, Number(env.POPULAR_MIN_COUNT) || 3);
 
   const { results } = await env.DB.prepare(
-    `SELECT t.display AS text, t.direction AS direction, SUM(d.n) AS count
-       FROM daily_counts d
-       JOIN term_counts t ON t.key = d.key
-      WHERE d.day >= ?1 AND t.listable = 1
+    `SELECT e.display AS text, e.direction AS direction, SUM(d.n) AS count
+       FROM expression_daily d
+       JOIN expression_counts e ON e.key = d.key
+      WHERE d.day >= ?1 AND e.listable = 1
       GROUP BY d.key
      HAVING count >= ?2
-      ORDER BY count DESC, MAX(t.last_seen) DESC
+      ORDER BY count DESC, MAX(e.last_seen) DESC
       LIMIT ?3`,
   )
     .bind(since, minCount, TOP_N)
@@ -45,20 +83,7 @@ export async function rebuildPopular(env: Env, now: Date): Promise<PopularPayloa
 
   const payload: PopularPayload = { generated_at: now.toISOString(), window_days: WINDOW_DAYS, items: results };
   await env.CACHE.put(POPULAR_KEY, JSON.stringify(payload));
-
-  const today = utcDay(now);
-  const [limits, daily] = await env.DB.batch([
-    env.DB.prepare(`DELETE FROM rate_limits WHERE day < ?1`).bind(today),
-    env.DB.prepare(`DELETE FROM daily_counts WHERE day < ?1`).bind(
-      utcDay(new Date(now.getTime() - DAILY_RETENTION_DAYS * DAY_MS)),
-    ),
-  ]);
-  log("popular_rebuilt", {
-    items: results.length,
-    since,
-    deleted_rate_limits: limits?.meta.changes,
-    deleted_daily: daily?.meta.changes,
-  });
+  log("popular_rebuilt", { items: results.length, since });
   return payload;
 }
 

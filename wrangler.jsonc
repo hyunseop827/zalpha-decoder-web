@@ -20,8 +20,9 @@
   // Result cache (30-day TTL) and popular.json. Namespace "zalpha-decoder-cache".
   "kv_namespaces": [{ "binding": "CACHE", "id": "0e39e97010a64c8eb2e09bf5df3c2130" }],
 
-  // Counts and per-IP-hash daily limits. KV's free plan allows only 1,000 writes/day,
-  // so anything written on every request lives in D1 (100k rows written/day).
+  // Expression counts, per-person daily limits, the global model-call cap. KV's free plan
+  // allows only 1,000 writes/day, so anything written on every request lives in D1
+  // (100k rows written/day).
   "d1_databases": [
     {
       "binding": "DB",
@@ -31,7 +32,7 @@
     }
   ],
 
-  // Hourly: rebuild popular.json, drop expired IP-hash rows.
+  // Hourly: drop finished-day rows (IP hashes, dedupe marks, old counts), then rebuild popular.json.
   "triggers": { "crons": ["0 * * * *"] },
 
   "vars": {
@@ -39,7 +40,11 @@
     "WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "WORKERS_AI_JSON_MODE": "off",
     "ANTHROPIC_MODEL": "claude-haiku-5-5",
+    // New decodes per person (IPv4 address or IPv6 /64) per Korean day. "0" pauses all new
+    // decodes (cache hits are still served).
     "DAILY_LIMIT": "30",
+    // Model calls per UTC day across everyone, to stay inside the Workers AI free allocation.
+    "GLOBAL_DAILY_LIMIT": "400",
     "POPULAR_MIN_COUNT": "3",
     "ALLOWED_ORIGINS": "https://zalpha-decoder-api.hs827.workers.dev",
     "DEBUG_META": "0"

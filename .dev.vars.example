@@ -4,7 +4,7 @@
 # Production: wrangler secret put TURNSTILE_SECRET_KEY
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 
-# HMAC key for daily IP hashes. Production: wrangler secret put IP_HASH_SECRET (random 32+ bytes)
+# HMAC key for daily IP hashes and dedupe marks. Production: wrangler secret put IP_HASH_SECRET (random 32+ bytes)
 IP_HASH_SECRET=local-dev-only
 
 # Only needed when MODEL_PROVIDER=anthropic. Production: wrangler secret put ANTHROPIC_API_KEY
@@ -14,5 +14,6 @@ IP_HASH_SECRET=local-dev-only
 # Empty = accept any Origin (wrangler.jsonc only allows the deployed site).
 ALLOWED_ORIGINS=
 DAILY_LIMIT=1000
+GLOBAL_DAILY_LIMIT=1000
 POPULAR_MIN_COUNT=1
 DEBUG_META=1

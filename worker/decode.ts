@@ -5,8 +5,11 @@ import type { ModelUsage } from "./providers/types";
 import { type ModelOutput, parseModelOutput } from "./schema";
 import type { Direction } from "./text";
 
-/** Bump when prompts/decode.md or the output schema changes; old cache entries are then ignored. */
-export const PROMPT_VERSION = "3";
+/**
+ * Bump when prompts/decode.md, the output schema, or normalizeInput changes; old cache entries
+ * are then ignored. 4: normalizeInput stopped merging "1000"/"100", ":)"/":(", "he'll"/"hell".
+ */
+export const PROMPT_VERSION = "4";
 
 const LANGUAGE_LINE: Record<Direction, string> = {
   "en-ko": "source: English → target: Korean. Write the renderings and every explanation in Korean (explanations end in ~다).",
@@ -35,7 +38,7 @@ export interface DecodeRun {
 export class DecodeFailedError extends Error {
   constructor(
     message: string,
-    readonly kind: ProviderError["kind"] | "invalid_output",
+    readonly kind: ProviderError["kind"] | "invalid_output" | "daily_cap",
   ) {
     super(message);
     this.name = "DecodeFailedError";
@@ -44,18 +47,29 @@ export class DecodeFailedError extends Error {
 
 const MAX_ATTEMPTS = 2;
 
+export interface DecodeOptions {
+  /** Asked before a retry, which is one more model call. False skips it (global daily cap reached). */
+  beforeRetry?: () => Promise<boolean>;
+}
+
 /** One model call, plus one retry if the call fails or the reply fails validation. */
 export async function runDecode(
   adapter: ModelAdapter,
   text: string,
   direction: Direction,
   logFields: Record<string, unknown> = {},
+  options: DecodeOptions = {},
 ): Promise<DecodeRun> {
   const usage: ModelUsage[] = [];
   let issues: string[] = [];
   let lastError: DecodeFailedError | undefined;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    if (attempt > 1 && options.beforeRetry && !(await options.beforeRetry())) {
+      log("model_call", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, skipped: "daily_cap" });
+      lastError = new DecodeFailedError("global daily cap reached before the retry", "daily_cap");
+      break;
+    }
     const started = Date.now();
     try {
       const reply = await adapter.generate({ system: SYSTEM_PROMPT, user: buildUserMessage(text, direction, issues) });

@@ -1,7 +1,7 @@
 import { handleDecode } from "./handle-decode";
 import { error } from "./http";
 import { log } from "./log";
-import { handlePopular, rebuildPopular } from "./popular";
+import { handlePopular, runCron } from "./popular";
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
@@ -25,6 +25,6 @@ export default {
   },
 
   async scheduled(controller, env, ctx): Promise<void> {
-    ctx.waitUntil(rebuildPopular(env, new Date(controller.scheduledTime)));
+    ctx.waitUntil(runCron(env, new Date(controller.scheduledTime)));
   },
 } satisfies ExportedHandler<Env>;

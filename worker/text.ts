@@ -11,26 +11,40 @@ export const TARGET_LANGUAGE: Record<Direction, "ko" | "en"> = {
 };
 
 /**
- * Normalizes input so trivially different spellings share one cache entry:
- * lowercase, full-width ASCII folded, apostrophes dropped ("it's" -> "its"),
- * other punctuation turned into spaces, 3+ repeated characters collapsed to 2
- * ("ㅋㅋㅋㅋ" -> "ㅋㅋ", "soooo" -> "soo"), whitespace collapsed.
- * Emoji are kept because they change meaning ("💀" vs nothing).
+ * Normalizes input so trivially different spellings share one cache entry, without
+ * letting inputs that mean different things collide.
+ *
+ * Merged: case, full-width ASCII, curly apostrophes (’ -> '), sentence punctuation
+ * (. , ! ? … ~ and quote marks) turned into spaces, hyphens between letters
+ * ("low-key" -> "low key"), 3+ repeated letters collapsed to 2 ("ㅋㅋㅋㅋ" -> "ㅋㅋ",
+ * "soooo" -> "soo"), whitespace collapsed.
+ *
+ * Kept: digits as typed ("1000" vs "100", "1.5" vs "15"), apostrophes inside words
+ * ("he'll" vs "hell"), emoticon symbols (":)" vs ":(", "<3" vs "</3"), and emoji
+ * ("💀" vs nothing).
  *
  * NFC rather than NFKC: NFKC turns compatibility jamo like "ㅋ" or "ㄹㅇ" into
  * conjoining jamo, which mangles common Korean slang.
  */
 export function normalizeInput(text: string): string {
-  return text
-    .normalize("NFC")
-    .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/　/g, " ")
-    .toLowerCase()
-    .replace(/['‘’ʼ`]/g, "")
-    .replace(/[\p{P}\p{Sm}\p{Sk}]+/gu, " ")
-    .replace(/(.)\1{2,}/gu, "$1$1")
-    .replace(/\s+/g, " ")
-    .trim();
+  return (
+    text
+      .normalize("NFC")
+      .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+      .replace(/　/g, " ")
+      .toLowerCase()
+      .replace(/[‘’ʼ`´]/g, "'")
+      // Apostrophes inside words stay ("it's"); quoting ones ('no cap') go.
+      .replace(/(?<![\p{L}\p{N}])'|'(?![\p{L}\p{N}])/gu, " ")
+      // A hyphen joining letters reads as a space; ":-)" and "-_-" keep theirs.
+      .replace(/(?<=\p{L})-(?=\p{L})/gu, " ")
+      // Periods and commas go unless they sit between digits ("1.5", "1,000").
+      .replace(/(?<!\d)[.,]|[.,](?!\d)/g, " ")
+      .replace(/[!?¡¿…‥~〜。、"“”„‟«»「」『』—–]+/g, " ")
+      .replace(/(\p{L})\1{2,}/gu, "$1$1")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 }
 
 export interface ScriptCounts {
@@ -77,16 +91,33 @@ export function isMostlyLanguage(text: string, lang: "ko" | "en"): boolean {
   return latin > 0 && hangul * 2.5 < latin;
 }
 
-/** Emails, URLs, and phone-like digit runs keep an input out of the public popular list. */
+const TLD = "com|net|org|io|kr|co|me|ly|gg|dev|app|xyz|ai|tv|link|info";
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/;
+const URL_LIKE = /(https?:\/\/|www\.)\S+/i;
+const DOMAIN = new RegExp(String.raw`\b[\w-]+\.(?:${TLD})\b`, "i");
+// "foo(at)gmail(dot)com", "foo [at] gmail [dot] com", "foo at gmail dot com", "foo 골뱅이 gmail 닷 com".
+// The spelled-out forms need spaces or brackets around them, so "chat" or "dotted" don't count.
+const AT = String.raw`(?:\s*[([{<]\s*(?:at|@)\s*[)\]}>]\s*|\s+(?:at|@|골뱅이)\s+)`;
+const DOT = String.raw`(?:\s*[([{<]\s*(?:dot|\.)\s*[)\]}>]\s*|\s+(?:dot|닷|점)\s+|\.)`;
+const OBFUSCATED_EMAIL = new RegExp(String.raw`[\w.+-]+${AT}[\w-]+${DOT}(?:${TLD})\b`, "i");
+// "@my_handle" (3+ characters). An "@" inside an email is left to EMAIL.
+const HANDLE = /(?:^|[^\w@.])@[a-z0-9_.]{3,}/i;
+// Digit groups split by spaces or - . _ / ( ): "010.1234.5678", "(010) 1234_5678", "+82 10 1234 5678".
+const DIGIT_RUN = /\+?\d(?:[\s.\-_/()]{0,3}\d)+/g;
+const MIN_CONTACT_DIGITS = 8;
+
+/**
+ * Emails (plain or spelled out), URLs, domains, @handles and phone-like digit runs keep an
+ * input or expression out of the public popular list. Short numbers in slang ("6 7", "24/7",
+ * "2024년") stay under the 8-digit bar.
+ */
 export function looksLikeContactInfo(text: string): boolean {
   return (
-    /[\w.+-]+@[\w-]+\.[\w.]+/.test(text) ||
-    /(https?:\/\/|www\.)\S+/i.test(text) ||
-    /\b[\w-]+\.(com|net|org|io|kr|co|me|ly|gg)\b/i.test(text) ||
-    /\d[\d\s-]{6,}\d/.test(text)
+    EMAIL.test(text) ||
+    URL_LIKE.test(text) ||
+    DOMAIN.test(text) ||
+    OBFUSCATED_EMAIL.test(text) ||
+    HANDLE.test(text) ||
+    (text.match(DIGIT_RUN) ?? []).some((run) => run.replace(/\D/g, "").length >= MIN_CONTACT_DIGITS)
   );
-}
-
-export function utcDay(date: Date): string {
-  return date.toISOString().slice(0, 10);
 }

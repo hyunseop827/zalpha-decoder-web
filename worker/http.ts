@@ -19,6 +19,8 @@ export type ErrorCode =
   | "invalid_input"
   | "turnstile_failed"
   | "daily_limit"
+  | "daily_cap_reached"
+  | "new_decodes_paused"
   | "quota_exhausted"
   | "model_busy"
   | "decode_failed"
