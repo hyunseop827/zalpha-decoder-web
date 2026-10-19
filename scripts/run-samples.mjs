@@ -1,47 +1,120 @@
 #!/usr/bin/env node
-// Sends scripts/samples.json to a running Worker and prints a Markdown table for the README.
+// Sends scripts/samples.json (the translation eval set) to a running Worker, prints a Markdown table
+// for the README, and scores the replies against each sentence's `checks` (scripts/eval-score.ts).
 //
 //   npm run dev                                   # in another terminal (needs DEBUG_META=1 in .dev.vars for token usage)
-//   node scripts/run-samples.mjs                  # all 20
-//   node scripts/run-samples.mjs --lang en --limit 5
-//   node scripts/run-samples.mjs --per-lang 5     # first 5 English + first 5 Korean
-//   node scripts/run-samples.mjs --base https://<deployed-host> --token <turnstile token>
+//   npm run samples                               # all sentences
+//   npm run samples -- --lang en --limit 5
+//   npm run samples -- --per-lang 5               # first 5 English + first 5 Korean
+//   npm run samples -- --out samples/v5.json      # save the replies somewhere other than samples/latest.json
+//   npm run samples -- --score samples/v5.json    # score saved replies again (no model calls)
+//   npm run samples -- --compare samples/v5.json --out samples/v6.json   # also print before → after
+//   npm run samples -- --base https://<deployed-host> --token <turnstile token>
 //
-// Writes the raw responses to samples/latest.json.
+// Every new sentence is a model call on the account's free Workers AI allocation, local runs
+// included. Results are cached under the prompt version, so after changing the prompt, bump
+// PROMPT_VERSION (worker/decode.ts) or a run just reads the old replies back (x-cache HIT).
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { formatComparison, formatScore, scoreRun } from "./eval-score.ts";
 
-const args = Object.fromEntries(
-  process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
-);
+// Strict, so a slip like `--score=x` (fine), `--score` with no path, or `npm run samples --score x`
+// (npm eats the flag) stops here instead of turning a free re-score into a full model run.
+let args;
+try {
+  ({ values: args } = parseArgs({
+    strict: true,
+    allowPositionals: false,
+    options: Object.fromEntries(
+      ["base", "token", "lang", "per-lang", "limit", "out", "score", "compare"].map((k) => [k, { type: "string" }]),
+    ),
+  }));
+} catch (err) {
+  console.error(`${err.message}\n옵션은 npm run samples -- --score <파일> 처럼 \`--\` 뒤에 써요.`);
+  process.exit(1);
+}
 const base = args.base ?? "http://localhost:8787";
 // Accepted by Turnstile's published always-pass test secret (see .dev.vars.example).
 const token = args.token ?? "XXXX.DUMMY.TOKEN.XXXX";
+// Answers that mean the next sentences would fail the same way, so the run stops there. They say
+// nothing about the prompt, so they aren't scored either.
+const STOP_CODES = new Set([
+  "quota_exhausted",
+  "daily_cap_reached",
+  "new_decodes_paused",
+  "daily_limit",
+  "turnstile_failed",
+  "storage_limit",
+]);
 
-let samples = JSON.parse(await readFile(new URL("./samples.json", import.meta.url), "utf8"));
-if (args.lang) samples = samples.filter((s) => s.lang === args.lang);
-if (args["per-lang"]) {
-  const n = Number(args["per-lang"]);
-  samples = ["en", "ko"].flatMap((lang) => samples.filter((s) => s.lang === lang).slice(0, n));
+const allSamples = JSON.parse(await readFile(new URL("./samples.json", import.meta.url), "utf8"));
+const checksByText = new Map(allSamples.map((s) => [s.text, s.checks]));
+/** Saved replies are scored with today's checks, so refining a check never needs a new run. */
+function withChecks(rows, file) {
+  const gone = rows.filter((r) => !checksByText.has(r.text));
+  if (gone.length) {
+    process.stderr.write(`${file}: samples.json에 없는 문장 ${gone.length}개는 채점하지 않아요 (${gone.map((r) => r.text).join(" / ")})\n`);
+  }
+  return rows.filter((r) => checksByText.has(r.text)).map((r) => ({ ...r, checks: checksByText.get(r.text) }));
 }
-if (args.limit) samples = samples.slice(0, Number(args.limit));
+const readRun = async (file) => withChecks(JSON.parse(await readFile(file, "utf8")), file);
 
-const results = [];
-for (const sample of samples) {
-  const started = Date.now();
-  const res = await fetch(`${base}/api/decode`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: sample.text, direction: "auto", turnstileToken: token }),
-  });
-  const body = await res.json().catch(() => null);
-  const row = { ...sample, status: res.status, cache: res.headers.get("x-cache"), ms: Date.now() - started, body };
-  results.push(row);
-  process.stderr.write(`${res.status} ${row.cache ?? "-"} ${row.ms}ms  ${sample.text}\n`);
+// Read the "before" run first: a typo fails here, before any model call, and the new run can't
+// overwrite it on the way.
+const before = args.compare ? scoreRun(await readRun(args.compare)) : null;
+
+let results;
+if (args.score) {
+  results = await readRun(args.score);
+} else {
+  const out = resolve(args.out ?? fileURLToPath(new URL("../samples/latest.json", import.meta.url)));
+  if (args.compare && out === resolve(args.compare)) {
+    console.error(`--compare 파일(${args.compare})에 새 결과를 덮어쓰게 돼요. --out으로 다른 파일을 지정하세요.`);
+    process.exit(1);
+  }
+  await mkdir(dirname(out), { recursive: true });
+
+  let samples = allSamples;
+  if (args.lang) samples = samples.filter((s) => s.lang === args.lang);
+  if (args["per-lang"]) {
+    const n = Number(args["per-lang"]);
+    samples = ["en", "ko"].flatMap((lang) => samples.filter((s) => s.lang === lang).slice(0, n));
+  }
+  if (args.limit) samples = samples.slice(0, Number(args.limit));
+
+  results = [];
+  for (const sample of samples) {
+    const started = Date.now();
+    const res = await fetch(`${base}/api/decode`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: sample.text, direction: "auto", turnstileToken: token }),
+    });
+    const body = await res.json().catch(() => null);
+    const row = { ...sample, status: res.status, cache: res.headers.get("x-cache"), ms: Date.now() - started, body };
+    results.push(row);
+    // Saved after every reply, so a crash part-way keeps what the quota already paid for.
+    await writeFile(out, JSON.stringify(results, null, 2) + "\n");
+    process.stderr.write(`${res.status} ${row.cache ?? "-"} ${row.ms}ms  ${sample.text}\n`);
+    if (STOP_CODES.has(body?.error?.code)) {
+      process.stderr.write(`\n${body.error.code}: 여기서 멈춰요. 남은 ${samples.length - results.length}문장은 보내지 않았어요.\n`);
+      break;
+    }
+  }
+
+  process.stderr.write(`\n응답을 ${out}에 저장했어요.\n`);
+  const hits = results.filter((r) => r.cache === "HIT").length;
+  if (hits) {
+    process.stderr.write(
+      `캐시 적중 ${hits}개: 이전 프롬프트로 만든 결과일 수 있어요. 프롬프트를 바꿨다면 PROMPT_VERSION을 올리세요.\n`,
+    );
+  }
+  const paid = results.filter((r) => r.body?.meta?.fallback || r.body?.meta?.provider === "anthropic").length;
+  if (paid) process.stderr.write(`유료 모델(Claude)이 답한 문장 ${paid}개: 무료 모델 평가에 섞여 있어요.\n`);
 }
-
-await mkdir(new URL("../samples/", import.meta.url), { recursive: true });
-await writeFile(new URL("../samples/latest.json", import.meta.url), JSON.stringify(results, null, 2) + "\n");
 
 const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
 const lines = [
@@ -70,14 +143,29 @@ if (usage.length) {
   const retries = results.filter((r) => (r.body?.meta?.attempts ?? 1) > 1).length;
   const ok = results.filter((r) => r.status === 200).length;
   const neurons = usage.filter((u) => u.neurons != null);
-  const avgNeurons = neurons.reduce((s, u) => s + u.neurons, 0) / (neurons.length || 1);
-  const perDecode = (neurons.reduce((s, u) => s + u.neurons, 0) / (results.filter((r) => r.cache === "MISS").length || 1));
+  const totalNeurons = neurons.reduce((s, u) => s + u.neurons, 0);
+  const avgNeurons = totalNeurons / (neurons.length || 1);
+  const perDecode = totalNeurons / (results.filter((r) => r.cache === "MISS").length || 1);
   console.log(
     `\n${ok}/${results.length} ok · ${usage.length} model calls · ${retries} needed a retry · ` +
       `avg ${avg("input_tokens")} input / ${avg("output_tokens")} output tokens per call` +
       (neurons.length
         ? ` · avg ${avgNeurons.toFixed(1)} neurons per call, ${perDecode.toFixed(1)} per decoded miss` +
-          ` → ~${Math.floor(10000 / perDecode)} misses/day on the free 10,000 neurons`
+          ` → ~${Math.floor(10000 / perDecode)} misses/day on the free 10,000 neurons` +
+          ` · this run ${totalNeurons.toFixed(0)} neurons (${(totalNeurons / 100).toFixed(1)}% of a day)`
         : ""),
   );
 }
+
+// A 502 decode_failed spent up to two model calls but carries no usage.
+const unmetered = results.filter((r) => r.body?.error?.code === "decode_failed").length;
+if (unmetered) console.log(`decode_failed ${unmetered}개는 위 사용량에 안 들어가요 (각각 모델 호출 최대 2회).`);
+
+const stopped = results.filter((r) => STOP_CODES.has(r.body?.error?.code));
+const score = scoreRun(results.filter((r) => !stopped.includes(r)));
+const sent = results.length - stopped.length;
+console.log(`\n${formatScore(score)}`);
+if (stopped.length || (!args.score && sent < allSamples.length)) {
+  console.log(`\n채점한 문장 ${sent}/${allSamples.length}개 (${stopped.map((r) => r.body.error.code).join(", ") || "옵션으로 고름"}).`);
+}
+if (before) console.log(`\n${formatComparison(before, score)}`);
