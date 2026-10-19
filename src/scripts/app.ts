@@ -265,6 +265,8 @@ async function decode(raw: string) {
   const direction = currentDirection();
   try {
     const token = await takeToken();
+    // Got a token, or gave up waiting; either way the "tick the box" hint is done.
+    if (message.textContent === TURNSTILE_HINT) message.hidden = true;
     let res: Response;
     try {
       res = await fetch("/api/decode", {
