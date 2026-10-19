@@ -3,16 +3,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type DecodeDeps, handleDecode, parseLimit } from "../handle-decode";
 import { inputKeys } from "../keys";
 import { ProviderError } from "../providers";
-import { POPULAR_KEY, cleanupExpired, handlePopular, runCron } from "../popular";
+import { POPULAR_KEY, cleanupExpired, handlePopular, logUsage, runCron } from "../popular";
 import { normalizeInput } from "../text";
 import { FakeAdapter, koOutput, koOutputWithTerms } from "./fixtures";
 
 const NOW = new Date("2026-10-18T03:00:00Z"); // KST 2026-10-18 12:00
 const IP = "203.0.113.7";
 
-function deps(adapter: FakeAdapter, human = true, at = NOW): DecodeDeps {
+/** Fake models only. Without `paid`, creating the paid overflow model fails the test. */
+function deps(adapter: FakeAdapter, human = true, at = NOW, paid?: FakeAdapter): DecodeDeps {
   return {
     createAdapter: () => adapter,
+    createFallbackAdapter: () => {
+      if (!paid) throw new Error("unexpected paid overflow");
+      return paid;
+    },
     verifyTurnstile: async () => ({ ok: human, reason: human ? "ok" : "missing" }),
     now: () => at,
   };
@@ -61,7 +66,16 @@ beforeEach(async () => {
   const { keys } = await env.CACHE.list();
   await Promise.all(keys.map((k) => env.CACHE.delete(k.name)));
   await env.DB.batch(
-    ["term_counts", "daily_counts", "rate_limits", "expression_counts", "expression_daily", "expression_seen", "ai_daily"].map(
+    [
+      "term_counts",
+      "daily_counts",
+      "rate_limits",
+      "expression_counts",
+      "expression_daily",
+      "expression_seen",
+      "ai_daily",
+      "paid_daily",
+    ].map(
       (t) => env.DB.prepare(`DELETE FROM ${t}`),
     ),
   );
@@ -293,6 +307,287 @@ describe("POST /api/decode", () => {
   });
 });
 
+describe("paid overflow", () => {
+  // Fake key: the fallback adapter is always a FakeAdapter, never the real Anthropic client.
+  const PAID = { MODEL_FALLBACK: "anthropic", ANTHROPIC_API_KEY: "test-key-not-real", PAID_DAILY_LIMIT: "5" } as Partial<Env>;
+  const IP2 = "198.51.100.1";
+  const haiku = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fake-haiku");
+  const unused = () => new FakeAdapter([new Error("unexpected model call")]);
+  const fill = (table: "ai_daily" | "paid_daily", day: string, n: number) =>
+    env.DB.prepare(`INSERT INTO ${table} (day, n) VALUES (?1, ?2)`).bind(day, n).run();
+  const fillFreeCap = () => fill("ai_daily", "2026-10-18", 100); // GLOBAL_DAILY_LIMIT=100 in tests
+  const code = async (res: Response) => ((await res.json()) as any).error?.code;
+  const cachedEntry = async (text: string) =>
+    env.CACHE.get<Record<string, unknown>>((await inputKeys("en-ko", normalizeInput(text))).cacheKey, "json");
+
+  async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; events: Record<string, unknown>[] }> {
+    const spy = vi.spyOn(console, "log");
+    try {
+      const value = await fn();
+      return { value, events: spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>) };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("answers with the paid model when the free cap is full, caches it as paid, and serves hits with no model", async () => {
+    await fillFreeCap();
+    const free = unused();
+    const paid = haiku([koOutput()]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(free, true, NOW, paid), {}, PAID),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cache")).toBe("MISS");
+    expect(free.calls).toBe(0);
+    expect(paid.calls).toBe(1);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 100 }]);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
+    expect(await cachedEntry("it's giving")).toEqual(
+      expect.objectContaining({ provider: "anthropic", model: "fake-haiku", result: expect.objectContaining(koOutput()) }),
+    );
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ cache: "miss", provider: "anthropic", model: "fake-haiku", fallback: "free_cap" }),
+    ]);
+    expect(events.filter((e) => e.event === "model_call")).toEqual([
+      expect.objectContaining({ provider: "anthropic", fallback: "free_cap", ok: true }),
+    ]);
+    // Counted like any other miss.
+    expect((await expressions()).counts).toEqual([expect.objectContaining({ display: "it's giving", total: 1 })]);
+
+    // Both caps full now: a hit still never calls either model.
+    await env.DB.prepare("UPDATE paid_daily SET n = 5").run();
+    const free2 = unused();
+    const paid2 = haiku([new Error("unexpected model call")]);
+    const hit = await decode({ text: "it's giving", turnstileToken: "t" }, deps(free2, true, NOW, paid2), {}, PAID);
+    expect(hit.status).toBe(200);
+    expect(hit.headers.get("x-cache")).toBe("HIT");
+    expect(free2.calls + paid2.calls).toBe(0);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 5 }]);
+  });
+
+  it.each([
+    ["free_quota", "the free quota is used up", [new ProviderError("4006: daily free allocation", "quota")], {}, 1],
+    ["free_failed", "two free replies are invalid", ["not json at all"], {}, 2],
+    ["free_failed", "the free model is down twice", [new ProviderError("upstream 500", "unavailable")], {}, 2],
+    ["free_failed", "the free model is busy twice", [new ProviderError("3040: capacity", "rate_limited")], {}, 2],
+    ["free_cap", "the free cap blocks the retry", ["not json at all"], { GLOBAL_DAILY_LIMIT: "1" }, 1],
+  ] as const)("falls back (%s) when %s", async (reason, _, freeReplies, vars, freeCalls) => {
+    const free = new FakeAdapter([...freeReplies]);
+    const paid = haiku([koOutput()]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(free, true, NOW, paid), {}, { ...PAID, ...vars }),
+    );
+    expect(res.status).toBe(200);
+    expect(free.calls).toBe(freeCalls);
+    expect(paid.calls).toBe(1);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: freeCalls }]);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
+    expect(await cachedEntry("it's giving")).toEqual(expect.objectContaining({ provider: "anthropic", model: "fake-haiku" }));
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ provider: "anthropic", model: "fake-haiku", fallback: reason }),
+    ]);
+  });
+
+  it("caches the free model's answer with no paid call when it succeeds", async () => {
+    const free = new FakeAdapter([koOutput()]);
+    const paid = haiku([koOutput()]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(free, true, NOW, paid), {}, PAID),
+    );
+    expect(res.status).toBe(200);
+    expect(paid.calls).toBe(0);
+    expect(await rows("paid_daily")).toEqual([]);
+    expect(await cachedEntry("it's giving")).toEqual(expect.objectContaining({ provider: "workers-ai", model: "fake-model" }));
+    const [line] = events.filter((e) => e.event === "decode");
+    expect(line).toEqual(expect.objectContaining({ provider: "workers-ai" }));
+    expect(line).not.toHaveProperty("fallback");
+  });
+
+  it.each([
+    ["off", { MODEL_FALLBACK: "" }],
+    ["off", { MODEL_FALLBACK: "openai" }],
+    ["no_key", { ANTHROPIC_API_KEY: "" }],
+    ["limit_0", { PAID_DAILY_LIMIT: "0" }],
+    ["limit_0", { PAID_DAILY_LIMIT: "" }], // empty or invalid reads as 0: paid calls cost money
+  ] as const)("never calls the paid model when it is %s (%o)", async (why, off) => {
+    const vars = { ...PAID, ...off } as Partial<Env>;
+    const paid = haiku([koOutput()]);
+
+    await fillFreeCap();
+    const { value: capped, events } = await logged(() =>
+      decode({ text: "g one", turnstileToken: "t" }, deps(unused(), true, NOW, paid), {}, vars),
+    );
+    expect(capped.status).toBe(503);
+    expect(await code(capped)).toBe("daily_cap_reached");
+    expect(capped.headers.get("retry-after")).toBe(String(21 * 3600)); // only the free cap, UTC midnight
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ rejected: "daily_cap", paid: why }),
+    ]);
+
+    await env.DB.prepare("DELETE FROM ai_daily").run();
+    const quota = new FakeAdapter([new ProviderError("4006: daily free allocation", "quota")]);
+    const res = await decode({ text: "g two", turnstileToken: "t" }, deps(quota, true, NOW, paid), {}, vars);
+    expect(await code(res)).toBe("quota_exhausted");
+
+    const invalid = new FakeAdapter(["not json"]);
+    const failing = await decode({ text: "g three", turnstileToken: "t" }, deps(invalid, true, NOW, paid), {}, vars);
+    expect(failing.status).toBe(502);
+    expect(paid.calls).toBe(0);
+    expect(await rows("paid_daily")).toEqual([]);
+  });
+
+  it("returns daily_cap_reached once the paid cap is full too, with retry-after at the first reset", async () => {
+    await fillFreeCap();
+    await fill("paid_daily", "2026-10-18", 5);
+    const paid = haiku([koOutput()]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(unused(), true, NOW, paid), {}, PAID),
+    );
+    expect(res.status).toBe(503);
+    expect(await code(res)).toBe("daily_cap_reached");
+    // KST 12:00: the paid cap reopens at Korean midnight (12h), before the free one (UTC midnight, 21h).
+    expect(res.headers.get("retry-after")).toBe(String(12 * 3600));
+    expect(paid.calls).toBe(0);
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ rejected: "daily_cap", paid: "daily_cap" }),
+    ]);
+    // No model was called, so the person's slot is given back.
+    expect((await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results).toEqual([{ n: 0 }]);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 5 }]);
+
+    // 05:00 KST: today's paid cap is full, and the free cap reopens first (09:00 KST, in 4h).
+    const early = new Date("2026-10-18T20:00:00Z");
+    await fill("paid_daily", "2026-10-19", 5);
+    const res2 = await decode({ text: "no cap", turnstileToken: "t" }, deps(unused(), true, early, paid), {}, PAID);
+    expect(await code(res2)).toBe("daily_cap_reached");
+    expect(res2.headers.get("retry-after")).toBe(String(4 * 3600));
+
+    // Free quota used up + paid cap full: also daily_cap_reached.
+    await env.DB.prepare("DELETE FROM ai_daily").run();
+    const quota = new FakeAdapter([new ProviderError("4006: daily free allocation", "quota")]);
+    const res3 = await decode({ text: "lowkey", turnstileToken: "t" }, deps(quota, true, NOW, paid), {}, PAID);
+    expect(await code(res3)).toBe("daily_cap_reached");
+    expect(res3.headers.get("retry-after")).toBe(String(12 * 3600));
+
+    // The free model failing on this input isn't a cap problem: it is still open, so decode_failed.
+    const invalid = new FakeAdapter(["not json"]);
+    const other = { "cf-connecting-ip": IP2 };
+    const res4 = await decode({ text: "bet", turnstileToken: "t" }, deps(invalid, true, NOW, paid), other, PAID);
+    expect(res4.status).toBe(502);
+    expect(await code(res4)).toBe("decode_failed");
+    expect(paid.calls).toBe(0);
+  });
+
+  it("retries the paid model only when a second paid slot is left", async () => {
+    await fillFreeCap();
+    const bad = koOutput();
+    bad.renderings.formal.text = "This is English.";
+
+    const paid = haiku([bad, koOutput()]);
+    const ok = await decode({ text: "it's giving", turnstileToken: "t" }, deps(unused(), true, NOW, paid), {}, {
+      ...PAID,
+      PAID_DAILY_LIMIT: "2",
+    });
+    expect(ok.status).toBe(200);
+    expect(paid.calls).toBe(2);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+
+    const paid2 = haiku([bad, koOutput()]);
+    const capped = await decode({ text: "no cap", turnstileToken: "t" }, deps(unused(), true, NOW, paid2), {}, {
+      ...PAID,
+      PAID_DAILY_LIMIT: "3",
+    });
+    expect(await code(capped)).toBe("daily_cap_reached");
+    expect(capped.headers.get("retry-after")).toBe(String(12 * 3600));
+    expect(paid2.calls).toBe(1);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 3 }]);
+    expect(await cachedEntry("no cap")).toBeNull();
+  });
+
+  it("returns decode_failed when the paid model fails on this input too", async () => {
+    await fillFreeCap();
+    const invalid = haiku(["not json"]);
+    const res = await decode({ text: "it's giving", turnstileToken: "t" }, deps(unused(), true, NOW, invalid), {}, PAID);
+    expect(res.status).toBe(502);
+    expect(await code(res)).toBe("decode_failed");
+    expect(invalid.calls).toBe(2);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+    // The paid model replied to this input, so the person's slot is used.
+    expect((await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results).toEqual([{ n: 1 }]);
+    expect(await cachedEntry("it's giving")).toBeNull();
+  });
+
+  // A rejected key, an outage or a 429 says nothing about the input: the answer is the one the
+  // free side alone gives (as before the overflow), not "rephrase it".
+  const keyRejected = new ProviderError("401: invalid x-api-key", "unavailable");
+  const paidDown = new ProviderError("529: overloaded", "unavailable");
+  it.each([
+    ["free cap full", "paid key rejected", [], keyRejected, "daily_cap_reached", true],
+    ["free cap full", "paid model busy", [], new ProviderError("429: rate limited", "rate_limited"), "daily_cap_reached", true],
+    ["free quota used up", "paid model down", [new ProviderError("4006: daily free allocation", "quota")], paidDown, "quota_exhausted", false],
+    ["free model busy twice", "paid model down", [new ProviderError("3040: capacity", "rate_limited")], paidDown, "model_busy", false],
+    ["free replies invalid twice", "paid model down", ["not json"], paidDown, "decode_failed", false],
+  ] as const)("returns the free side's answer when %s and the %s", async (_, __, freeReplies, paidError, expected, refunded) => {
+    if (!freeReplies.length) await fillFreeCap();
+    const free = freeReplies.length ? new FakeAdapter([...freeReplies]) : unused();
+    const paid = haiku([paidError]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(free, true, NOW, paid), {}, PAID),
+    );
+    expect(await code(res)).toBe(expected);
+    if (expected === "daily_cap_reached") {
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe(String(21 * 3600)); // the free cap, UTC midnight
+    }
+    expect(paid.calls).toBe(2); // the paid cap still had room for the retry
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+    const limits = (await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results;
+    expect(limits).toEqual([{ n: refunded ? 0 : 1 }]);
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ cache: "miss", fallback_failed: paidError.kind }),
+    ]);
+    expect(await cachedEntry("it's giving")).toBeNull();
+  });
+
+  it("counts paid calls per Korean day", async () => {
+    await fillFreeCap(); // UTC 2026-10-18 stays full until 09:00 KST on 10-19
+    const vars = { ...PAID, PAID_DAILY_LIMIT: "1" } as Partial<Env>;
+    const at = (iso: string, text: string, paid: FakeAdapter) =>
+      decode({ text, turnstileToken: "t" }, deps(unused(), true, new Date(iso), paid), {}, vars);
+
+    const paid = haiku([koOutput()]);
+    expect((await at("2026-10-18T14:00:00Z", "p one", paid)).status).toBe(200); // 23:00 KST
+    const late = await at("2026-10-18T14:30:00Z", "p two", paid); // 23:30 KST
+    expect(await code(late)).toBe("daily_cap_reached");
+    expect(late.headers.get("retry-after")).toBe(String(30 * 60)); // Korean midnight comes first
+    expect((await at("2026-10-18T15:00:00Z", "p two", paid)).status).toBe(200); // 00:00 KST, same UTC day
+    expect(paid.calls).toBe(2);
+    expect(await rows("paid_daily")).toEqual([
+      { day: "2026-10-18", n: 1 },
+      { day: "2026-10-19", n: 1 },
+    ]);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 100 }]);
+  });
+
+  it("has no overflow when MODEL_PROVIDER=anthropic is already the primary model", async () => {
+    const primary = haiku(["not json"]);
+    const paid = haiku([koOutput()]);
+    const vars = { ...PAID, MODEL_PROVIDER: "anthropic" };
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(primary, true, NOW, paid), {}, vars),
+    );
+    expect(res.status).toBe(502);
+    expect(primary.calls).toBe(2);
+    expect(paid.calls).toBe(0);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 2 }]); // GLOBAL_DAILY_LIMIT, as before
+    expect(await rows("paid_daily")).toEqual([]);
+    const [line] = events.filter((e) => e.event === "decode");
+    expect(line).not.toHaveProperty("paid");
+    expect(line).not.toHaveProperty("fallback");
+  });
+});
+
 describe("parseLimit", () => {
   it.each([
     ["30", 30],
@@ -438,6 +733,8 @@ describe("popular cron", () => {
       env.DB.prepare("INSERT INTO expression_seen (day, seen) VALUES ('2026-10-17', 'old')"),
       env.DB.prepare("INSERT INTO expression_daily (day, key, n) VALUES ('2026-07-01', 'en-ko:old', 1)"),
       env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-10', 5), ('2026-10-12', 5)"),
+      // 90 KST days back from 2026-10-18 is 2026-07-20: kept; the day before it: deleted.
+      env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-07-19', 5), ('2026-07-20', 5), ('2026-10-18', 5)"),
       // Nobody counted it for 91 days: deleted. 89 days: kept.
       env.DB.prepare(
         "INSERT INTO expression_counts (key, direction, display, total, listable, first_seen, last_seen) VALUES ('en-ko:stale', 'en-ko', 'stale', 9, 1, ?1, ?1), ('en-ko:quiet', 'en-ko', 'quiet', 9, 1, ?2, ?2)",
@@ -463,8 +760,33 @@ describe("popular cron", () => {
     expect(await days("expression_seen")).toEqual(["2026-10-18"]);
     expect(await days("expression_daily")).toEqual(["2026-10-11", "2026-10-18"]);
     expect(await days("ai_daily")).toEqual(["2026-10-12", "2026-10-18"]);
+    expect(await days("paid_daily")).toEqual(["2026-07-20", "2026-10-18"]);
     const kept = (await env.DB.prepare("SELECT display FROM expression_counts WHERE display IN ('stale', 'quiet')").all()).results;
     expect(kept).toEqual([{ display: "quiet" }]);
+  });
+
+  it("logs yesterday's and today's free (UTC) and paid (KST) model calls", async () => {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-16', 7), ('2026-10-17', 398), ('2026-10-18', 12)"),
+      env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-10-18', 3)"),
+    ]);
+    const spy = vi.spyOn(console, "log");
+    try {
+      await runCron(env, new Date("2026-10-18T16:00:00Z")); // UTC 10-18, already KST 10-19
+      const broken = {
+        prepare: () => {
+          throw new Error("boom");
+        },
+      } as unknown as D1Database;
+      await logUsage({ ...env, DB: broken }, NOW);
+      const events = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+      expect(events.filter((e) => String(e.event).startsWith("usage"))).toEqual([
+        { event: "usage", free: { "2026-10-17": 398, "2026-10-18": 12 }, paid: { "2026-10-18": 3, "2026-10-19": 0 } },
+        { event: "usage_error", message: "boom" },
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("returns an empty list before the first rebuild", async () => {

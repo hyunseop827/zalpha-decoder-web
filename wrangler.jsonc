@@ -20,7 +20,7 @@
   // Result cache (30-day TTL) and popular.json. Namespace "zalpha-decoder-cache".
   "kv_namespaces": [{ "binding": "CACHE", "id": "0e39e97010a64c8eb2e09bf5df3c2130" }],
 
-  // Expression counts, per-person daily limits, the global model-call cap. KV's free plan
+  // Expression counts, per-person daily limits, the free and paid model-call caps. KV's free plan
   // allows only 1,000 writes/day, so anything written on every request lives in D1
   // (100k rows written/day).
   "d1_databases": [
@@ -45,6 +45,13 @@
     "DAILY_LIMIT": "30",
     // Model calls per UTC day across everyone, to stay inside the Workers AI free allocation.
     "GLOBAL_DAILY_LIMIT": "400",
+    // Paid overflow: when the free model can't answer (cap full, quota used up, two failed
+    // attempts), one Claude call (ANTHROPIC_MODEL, +1 retry). Needs the ANTHROPIC_API_KEY
+    // secret. "" turns it off.
+    "MODEL_FALLBACK": "anthropic",
+    // Paid overflow calls per Korean day across everyone, retries included (~$0.00034 each with
+    // Haiku 5.5). "0" turns the overflow off.
+    "PAID_DAILY_LIMIT": "100",
     "POPULAR_MIN_COUNT": "3",
     "ALLOWED_ORIGINS": "https://zalpha-decoder-api.hs827.workers.dev",
     "DEBUG_META": "0"

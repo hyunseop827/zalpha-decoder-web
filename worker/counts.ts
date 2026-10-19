@@ -29,10 +29,19 @@ export async function refundDailyLimit(db: D1Database, day: string, ipHash: stri
  * of calls made. False = cap reached; don't call the model.
  */
 export async function reserveModelCall(db: D1Database, day: string, cap: number): Promise<boolean> {
+  return reserveCall(db, "ai_daily", day, cap);
+}
+
+/** Same as reserveModelCall for the paid overflow model: PAID_DAILY_LIMIT, `day` is the KST day. */
+export async function reservePaidCall(db: D1Database, day: string, cap: number): Promise<boolean> {
+  return reserveCall(db, "paid_daily", day, cap);
+}
+
+async function reserveCall(db: D1Database, table: "ai_daily" | "paid_daily", day: string, cap: number): Promise<boolean> {
   if (cap < 1) return false;
   const row = await db
     .prepare(
-      `INSERT INTO ai_daily (day, n) VALUES (?1, 1)
+      `INSERT INTO ${table} (day, n) VALUES (?1, 1)
        ON CONFLICT(day) DO UPDATE SET n = n + 1 WHERE n < ?2
        RETURNING n`,
     )

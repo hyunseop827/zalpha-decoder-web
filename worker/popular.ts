@@ -7,6 +7,7 @@ const WINDOW_DAYS = 7;
 const TOP_N = 10;
 const DAILY_RETENTION_DAYS = 90; // kept for the later day/week/month tabs
 const AI_DAILY_RETENTION_DAYS = 7;
+const PAID_DAILY_RETENTION_DAYS = 90;
 const EXPRESSION_RETENTION_DAYS = 90;
 
 export interface PopularItem {
@@ -25,13 +26,36 @@ export interface PopularPayload {
 /** Cron (hourly): cleanup first, so a failing rebuild never keeps finished-day IP-derived rows around. */
 export async function runCron(env: Env, now: Date): Promise<PopularPayload> {
   await cleanupExpired(env, now);
+  await logUsage(env, now);
   return rebuildPopular(env, now);
+}
+
+/**
+ * One `usage` line: model calls yesterday and today, keyed by day. `free` is ai_daily (UTC days,
+ * GLOBAL_DAILY_LIMIT), `paid` is paid_daily (KST days, PAID_DAILY_LIMIT). A day with no calls is 0.
+ * Never throws: a failed query must not stop the popular rebuild.
+ */
+export async function logUsage(env: Env, now: Date): Promise<void> {
+  const yesterday = daysBefore(now, 1);
+  const read = async (table: "ai_daily" | "paid_daily", days: string[]) => {
+    const { results } = await env.DB.prepare(`SELECT day, n FROM ${table} WHERE day IN (?1, ?2)`)
+      .bind(...days)
+      .all<{ day: string; n: number }>();
+    return Object.fromEntries(days.map((d) => [d, results.find((r) => r.day === d)?.n ?? 0]));
+  };
+  try {
+    const free = await read("ai_daily", [utcDay(yesterday), utcDay(now)]);
+    const paid = await read("paid_daily", [kstDay(yesterday), kstDay(now)]);
+    log("usage", { free, paid });
+  } catch (err) {
+    log("usage_error", { message: err instanceof Error ? err.message : String(err) });
+  }
 }
 
 /**
  * Deletes rows whose time is up: per-person limit and dedupe rows from finished KST days,
  * expression_daily past 90 days, expressions nobody counted for 90 days (owner decision
- * 2026-10-19), ai_daily past 7 days. Each statement runs on its own
+ * 2026-10-19), ai_daily past 7 days, paid_daily past 90 days. Each statement runs on its own
  * (not one batch, which is a single transaction) so one failure doesn't stop the rest.
  */
 export async function cleanupExpired(env: Env, now: Date): Promise<void> {
@@ -41,6 +65,7 @@ export async function cleanupExpired(env: Env, now: Date): Promise<void> {
     ["expression_seen", `DELETE FROM expression_seen WHERE day < ?1`, today],
     ["expression_daily", `DELETE FROM expression_daily WHERE day < ?1`, kstDay(daysBefore(now, DAILY_RETENTION_DAYS))],
     ["ai_daily", `DELETE FROM ai_daily WHERE day < ?1`, utcDay(daysBefore(now, AI_DAILY_RETENTION_DAYS))],
+    ["paid_daily", `DELETE FROM paid_daily WHERE day < ?1`, kstDay(daysBefore(now, PAID_DAILY_RETENTION_DAYS))],
     [
       "expression_counts",
       `DELETE FROM expression_counts WHERE last_seen < ?1`,

@@ -1,4 +1,4 @@
-import type { ModelAdapter, ModelReply } from "../providers/types";
+import type { ModelAdapter, ModelReply, ProviderName } from "../providers/types";
 import type { ModelOutput } from "../schema";
 
 export function koOutput(): ModelOutput {
@@ -20,13 +20,15 @@ export function koOutputWithTerms(...terms: string[]): ModelOutput {
   return out;
 }
 
-/** Adapter that replays canned replies and counts calls. */
+/** Adapter that replays canned replies and counts calls. Never touches a real provider. */
 export class FakeAdapter implements ModelAdapter {
-  readonly provider = "workers-ai" as const;
-  readonly model = "fake-model";
   calls = 0;
 
-  constructor(private readonly replies: (unknown | Error)[]) {}
+  constructor(
+    private readonly replies: (unknown | Error)[],
+    readonly provider: ProviderName = "workers-ai",
+    readonly model = "fake-model",
+  ) {}
 
   async generate(): Promise<ModelReply> {
     const reply = this.replies[Math.min(this.calls, this.replies.length - 1)];

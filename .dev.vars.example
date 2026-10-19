@@ -7,7 +7,8 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 # HMAC key for daily IP hashes and dedupe marks. Production: wrangler secret put IP_HASH_SECRET (random 32+ bytes)
 IP_HASH_SECRET=local-dev-only
 
-# Only needed when MODEL_PROVIDER=anthropic. Production: wrangler secret put ANTHROPIC_API_KEY
+# Only needed when MODEL_PROVIDER=anthropic or the paid overflow (MODEL_FALLBACK=anthropic) is on.
+# Production: wrangler secret put ANTHROPIC_API_KEY
 # ANTHROPIC_API_KEY=
 
 # Local overrides
@@ -15,5 +16,9 @@ IP_HASH_SECRET=local-dev-only
 ALLOWED_ORIGINS=
 DAILY_LIMIT=1000
 GLOBAL_DAILY_LIMIT=1000
+# Paid overflow off locally, so dev never spends money. To try it: MODEL_FALLBACK=anthropic,
+# PAID_DAILY_LIMIT=<a few>, and ANTHROPIC_API_KEY above.
+MODEL_FALLBACK=
+PAID_DAILY_LIMIT=0
 POPULAR_MIN_COUNT=1
 DEBUG_META=1

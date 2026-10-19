@@ -11,7 +11,9 @@ export class AnthropicAdapter implements ModelAdapter {
     apiKey: string,
     readonly model: string,
   ) {
-    this.client = new Anthropic({ apiKey, maxRetries: 1, timeout: 25_000 });
+    // No SDK retries: runDecode retries once and reserves a paid slot per attempt, so
+    // PAID_DAILY_LIMIT is a hard bound on billed calls.
+    this.client = new Anthropic({ apiKey, maxRetries: 0, timeout: 25_000 });
   }
 
   async generate({ system, user }: ModelRequest): Promise<ModelReply> {

@@ -21,6 +21,11 @@ export default defineConfig({
           IP_HASH_SECRET: "test-ip-secret",
           DAILY_LIMIT: "3",
           GLOBAL_DAILY_LIMIT: "100",
+          // Paid overflow off unless a test turns it on (with a fake adapter). The key is blanked
+          // so a real one in a local .dev.vars never reaches the tests.
+          MODEL_FALLBACK: "",
+          PAID_DAILY_LIMIT: "0",
+          ANTHROPIC_API_KEY: "",
           POPULAR_MIN_COUNT: "2",
           DEBUG_META: "0",
         },

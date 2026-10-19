@@ -1,10 +1,10 @@
-import { consumeDailyLimit, countExpressions, refundDailyLimit, reserveModelCall } from "./counts";
+import { consumeDailyLimit, countExpressions, refundDailyLimit, reserveModelCall, reservePaidCall } from "./counts";
 import { kstDay, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "./day";
-import { DecodeFailedError, runDecode } from "./decode";
+import { DecodeFailedError, type DecodeRun, runDecode } from "./decode";
 import { error, json, originAllowed } from "./http";
 import { dailyIpHash, inputKeys, ipIdentity } from "./keys";
 import { log } from "./log";
-import { type ModelAdapter, createAdapter } from "./providers";
+import { type ModelAdapter, anthropicKey, createAdapter, createFallbackAdapter } from "./providers";
 import type { DecodeResult } from "./schema";
 import { type Direction, DIRECTIONS, detectDirection, looksLikeContactInfo, normalizeInput } from "./text";
 import { verifyTurnstile } from "./turnstile";
@@ -14,6 +14,8 @@ const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 30;
 const DEFAULT_DAILY_LIMIT = 30;
 const DEFAULT_GLOBAL_DAILY_LIMIT = 400;
+// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 100).
+const DEFAULT_PAID_DAILY_LIMIT = 0;
 
 /** Whole numbers only; "0" is a real value (pause). Empty or invalid falls back to the default. */
 export function parseLimit(value: string | undefined, fallback: number): number {
@@ -30,20 +32,52 @@ interface CachedEntry {
 }
 
 export interface DecodeDeps {
+  /** Primary model (MODEL_PROVIDER). */
   createAdapter: (env: Env) => ModelAdapter;
+  /** Paid overflow model. Only called once the overflow is on and a paid slot is reserved. */
+  createFallbackAdapter: (env: Env) => ModelAdapter;
   verifyTurnstile: typeof verifyTurnstile;
   now: () => Date;
 }
 
-const defaultDeps: DecodeDeps = { createAdapter, verifyTurnstile, now: () => new Date() };
+const defaultDeps: DecodeDeps = { createAdapter, createFallbackAdapter, verifyTurnstile, now: () => new Date() };
+
+type FailureKind = DecodeFailedError["kind"];
+
+/**
+ * Why the paid overflow model was called: the free cap was full (or stopped the retry), the free
+ * quota was used up, or both free attempts failed.
+ */
+type FallbackReason = "free_cap" | "free_quota" | "free_failed";
+
+/** Why the paid overflow is off on this deployment (decode log `paid`, except "primary"). */
+type OverflowOff = "primary" | "off" | "no_key" | "limit_0";
+
+function failureKind(err: unknown): FailureKind {
+  return err instanceof DecodeFailedError ? err.kind : "unavailable";
+}
+
+/**
+ * Why the paid overflow can't run on this deployment, or undefined when it can (a paid slot
+ * still has to be reserved). "primary": MODEL_PROVIDER=anthropic already is the paid model.
+ */
+function overflowOff(env: Env, primary: ModelAdapter, paidLimit: number): OverflowOff | undefined {
+  if (primary.provider === "anthropic") return "primary";
+  if ((env.MODEL_FALLBACK ?? "").trim() !== "anthropic") return "off";
+  if (!anthropicKey(env)) return "no_key";
+  if (paidLimit === 0) return "limit_0";
+  return undefined;
+}
 
 /**
  * POST /api/decode  { text, direction?: "auto" | "en-ko" | "ko-en", turnstileToken }
  *
  * 1. normalize → keys      2. KV cache → hit returns immediately
  * 3. misses only: kill switch (DAILY_LIMIT or GLOBAL_DAILY_LIMIT "0") → Turnstile →
- *    per-person limit (KST day) → global model-call cap (UTC day)
- * 4. model call (+1 retry)  5. KV put (30 days) + expression counts
+ *    per-person limit (KST day)
+ * 4. free model under the global model-call cap (UTC day), +1 retry. If it can't answer
+ *    (cap, quota, two failures): the paid overflow under PAID_DAILY_LIMIT (KST day), +1 retry
+ * 5. KV put (30 days, records the model that answered) + expression counts
  *
  * Counts go to the expressions in result.terms, at most once per person per KST day. On a hit
  * they are recorded after the response, and only when the Turnstile token verifies, so
@@ -128,9 +162,10 @@ export async function handleDecode(
     );
   }
 
-  // 3. Kill switch, Turnstile, per-person limit, global cap
+  // 3. Kill switch, Turnstile, per-person limit
   const limit = parseLimit(env.DAILY_LIMIT, DEFAULT_DAILY_LIMIT);
   const globalLimit = parseLimit(env.GLOBAL_DAILY_LIMIT, DEFAULT_GLOBAL_DAILY_LIMIT);
+  const paidLimit = parseLimit(env.PAID_DAILY_LIMIT, DEFAULT_PAID_DAILY_LIMIT);
   if (limit === 0 || globalLimit === 0) {
     log("decode", { key: countKey, direction, cache: "miss", rejected: "paused" });
     return error("new_decodes_paused", "New decodes are paused; cached results are still served", 503);
@@ -149,31 +184,86 @@ export async function handleDecode(
       "retry-after": String(secondsUntilKstMidnight(now)),
     });
   }
-  const aiDay = utcDay(now); // Workers AI's free allocation resets at 00:00 UTC
-  if (!(await reserveModelCall(env.DB, aiDay, globalLimit))) {
-    await refundDailyLimit(env.DB, day, ipHash); // the cap isn't this person's fault
-    log("decode", { key: countKey, direction, cache: "miss", rejected: "daily_cap" });
-    return error("daily_cap_reached", `Today's cap of ${globalLimit} model calls is reached`, 503, {
-      "retry-after": String(secondsUntilUtcMidnight(now)),
-    });
+
+  // 4. Model. Every call, retries included, needs a slot under its cap first.
+  //    Free model: GLOBAL_DAILY_LIMIT per UTC day (Workers AI's free allocation resets at 00:00 UTC).
+  //    If it can't answer (cap full, quota used up, or both attempts failed), the paid overflow
+  //    gets one call (+1 retry) under PAID_DAILY_LIMIT per KST day (owner decision 2026-10-19).
+  const aiDay = utcDay(now);
+  const primary = deps.createAdapter(env);
+  let adapter = primary;
+  let run: DecodeRun | undefined;
+  let freeFailed: FailureKind = "daily_cap";
+  let freeCalled = false;
+  if (await reserveModelCall(env.DB, aiDay, globalLimit)) {
+    freeCalled = true;
+    try {
+      const beforeRetry = () => reserveModelCall(env.DB, aiDay, globalLimit);
+      run = await runDecode(primary, text, direction, { key: countKey }, { beforeRetry });
+    } catch (err) {
+      freeFailed = failureKind(err);
+    }
   }
 
-  // 4. Model. A retry is one more model call, so it needs its own slot under the cap.
-  const adapter = deps.createAdapter(env);
-  let run;
-  try {
-    const beforeRetry = () => reserveModelCall(env.DB, aiDay, globalLimit);
-    run = await runDecode(adapter, text, direction, { key: countKey }, { beforeRetry });
-  } catch (err) {
-    const kind = err instanceof DecodeFailedError ? err.kind : "unavailable";
-    log("decode", { key: countKey, direction, cache: "miss", failed: kind, ms: Date.now() - started });
-    if (kind === "quota") return error("quota_exhausted", "Today's free model quota is used up", 503);
-    if (kind === "rate_limited") return error("model_busy", "Model is busy, try again shortly", 503);
-    if (kind === "daily_cap") {
-      return error("daily_cap_reached", `Today's cap of ${globalLimit} model calls is reached`, 503, {
-        "retry-after": String(secondsUntilUtcMidnight(now)),
+  // Cap or quota: the free model can't answer anyone until it resets, as opposed to failing on this input.
+  const freeClosed = freeFailed === "daily_cap" || freeFailed === "quota";
+  const overflow = overflowOff(env, primary, paidLimit);
+  let fallback: FallbackReason | undefined; // the paid model was called, and why
+  let paidFailed: FailureKind | undefined; // ... and how it failed
+  let paid: Exclude<OverflowOff, "primary"> | "daily_cap" | undefined; // wanted but not called, and why
+  if (!run && overflow === undefined) {
+    if (await reservePaidCall(env.DB, day, paidLimit)) {
+      fallback = freeFailed === "daily_cap" ? "free_cap" : freeFailed === "quota" ? "free_quota" : "free_failed";
+      const paidAdapter = deps.createFallbackAdapter(env);
+      try {
+        const beforeRetry = () => reservePaidCall(env.DB, day, paidLimit);
+        run = await runDecode(paidAdapter, text, direction, { key: countKey, fallback }, { beforeRetry });
+        adapter = paidAdapter;
+      } catch (err) {
+        paidFailed = failureKind(err);
+      }
+    } else {
+      paid = "daily_cap";
+    }
+  } else if (!run && overflow !== "primary") {
+    paid = overflow;
+  }
+
+  if (!run) {
+    // The paid failure decides the answer only when the paid model failed on this input (invalid
+    // or refused reply). An outage, a rejected key or a 429 says nothing about the input, so the
+    // answer is what the free side alone gives, as before the overflow existed.
+    const paidCapFull = paid === "daily_cap" || paidFailed === "daily_cap"; // before the call, or at the retry
+    let failed = freeFailed;
+    if (paidFailed === "invalid_output" || paidFailed === "bad_reply") failed = paidFailed;
+    else if (freeClosed && paidCapFull) failed = "daily_cap";
+    // The caps and outages aren't this person's fault. Give the slot back when the free model was
+    // never called (cap full) and the paid model wasn't called or never got through, as before
+    // the overflow existed.
+    const paidOutage = paidFailed === "unavailable" || paidFailed === "rate_limited" || paidFailed === "quota";
+    if (!freeCalled && (!fallback || paidOutage)) await refundDailyLimit(env.DB, day, ipHash);
+    log("decode", {
+      key: countKey,
+      direction,
+      cache: "miss",
+      ...(freeCalled || fallback ? { failed, ms: Date.now() - started } : { rejected: "daily_cap" }),
+      ...(fallback && { fallback }),
+      ...(paidFailed && { fallback_failed: paidFailed }),
+      ...(paid && { paid }),
+    });
+    // daily_cap_reached only when no model can answer anyone before a reset. A cap that only
+    // stopped the paid retry after the free model failed on this input is a failed decode.
+    if (failed === "daily_cap" && freeClosed) {
+      const resetsIn = paidCapFull
+        ? Math.min(secondsUntilUtcMidnight(now), secondsUntilKstMidnight(now)) // whichever cap resets first
+        : secondsUntilUtcMidnight(now);
+      const caps = paidCapFull ? `${globalLimit} free and ${paidLimit} paid` : `${globalLimit}`;
+      return error("daily_cap_reached", `Today's cap of ${caps} model calls is reached`, 503, {
+        "retry-after": String(resetsIn),
       });
     }
+    if (failed === "quota") return error("quota_exhausted", "Today's free model quota is used up", 503);
+    if (failed === "rate_limited") return error("model_busy", "Model is busy, try again shortly", 503);
     return error("decode_failed", "Could not decode this text", 502);
   }
 
@@ -206,13 +296,16 @@ export async function handleDecode(
     provider: adapter.provider,
     model: adapter.model,
     attempts: run.attempts,
+    ...(fallback && { fallback }),
     ms: Date.now() - started,
   });
   return json(
     {
       ...result,
       cached: false,
-      ...(debug && { meta: { provider: adapter.provider, model: adapter.model, attempts: run.attempts, usage: run.usage } }),
+      ...(debug && {
+        meta: { provider: adapter.provider, model: adapter.model, attempts: run.attempts, usage: run.usage, fallback },
+      }),
     },
     200,
     { "x-cache": "MISS" },
