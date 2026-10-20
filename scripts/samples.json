@@ -1,7 +1,7 @@
 [
   {"lang": "en", "text": "it's giving main character energy", "checks": {"casual": ["주인공|주연|히로인|세상의 중심|세상 중심|영화 찍|드라마 찍"], "avoid": ["에너지를 주|에너지를 준|에너지를 줘|에너지 준다|에너지 줌|기운을 주|기운을 준"], "terms": ["main character"]}},
   {"lang": "en", "text": "no cap this is the best ramen ever", "checks": {"casual": ["라면|라멘", "최고|역대|제일|인생|가장|최강|처음|끝내|짱|원탑"], "avoid": ["모자 없|모자를 안|뚜껑|노맛|최악", "/맛\\s*없(?!을\\s*수)/"], "terms": ["no cap"]}},
-  {"lang": "en", "text": "bro is lowkey cooked for the exam", "checks": {"casual": ["시험", "망|끝났|끝장|끝인|끝이|큰일|글렀|틀렸|답 없|노답|가망|죽 쑤|털렸|위험|위태|힘들겠|힘들 것|어렵겠|조졌|박살"], "meme": ["망|끝났|끝남|끝장|큰일|글렀|틀렸|답 없|노답|나락|털렸|털림|가망|죽 쑤|위기|f각|조졌|박살"], "every": ["은근|좀|살짝|약간|다소|조금|어느 정도|꽤|생각보다|내심"], "avoid": ["요리|익었|구워|폼 미쳤"], "terms": ["lowkey", "cooked"]}},
+  {"lang": "en", "text": "bro is lowkey cooked for the exam", "checks": {"casual": ["시험", "망|끝났|끝장|끝인|끝이|큰일|글렀|틀렸|답 없|노답|가망|죽 쑤|털렸|위험|위태|힘들겠|힘들 것|어렵겠|조졌|박살"], "meme": ["망|끝났|끝남|끝장|큰일|글렀|틀렸|답 없|노답|나락|털렸|털림|가망|죽 쑤|위기|f각|조졌|조져|박살"], "every": ["은근|좀|살짝|약간|다소|조금|어느 정도|꽤|생각보다|내심"], "avoid": ["요리|익었|구워|폼 미쳤"], "terms": ["lowkey", "cooked"]}},
   {"lang": "en", "text": "she ate and left no crumbs", "checks": {"casual": ["완벽|찢었|끝내|잘했|대박|미쳤|레전드|씹어 먹|흠잡|깔끔|해냈|제대로 해|제대로 했|최고|빈틈|장난 아니|죽여|죽였|쩔|멋지|멋졌|멋있|훌륭|끝장|압도"], "avoid": ["부스러기|빵가루"], "terms": ["ate"]}},
   {"lang": "en", "text": "that's so delulu", "checks": {"casual": ["망상|착각|꿈 깨|현실|헛된|김칫국|정신 차|정신 좀 차|헛소리|헛꿈|말도 안|꿈 같은 소리|꿈도 야무|꿈꾸고 있|꿈꾸지 마|허황|환상 속|환상에 빠|제정신|상상이야|상상 속|상상일 뿐|혼자 상상"], "avoid": ["망상병"], "terms": ["delulu"]}},
   {"lang": "en", "text": "the rizz is unmatched", "checks": {"casual": ["매력|플러팅|꼬시|꼬셔|꼬신|꼬실|작업|어필|여심|남심|홀리|홀려|유혹|사로잡|매혹|말빨|말발|연애|끼가|끼는|끼 부리"], "avoid": ["리즈"], "terms": ["rizz"], "origin_year": true}},
