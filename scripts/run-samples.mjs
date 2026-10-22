@@ -11,11 +11,12 @@
 //   npm run samples -- --compare samples/v5.json --out samples/v6.json   # also print before → after
 //   npm run samples -- --base https://<deployed-host> --token <turnstile token>
 //
-// Every new sentence is a model call: on the account's free Workers AI allocation, local runs
-// included, or a billed Claude call when the dev server runs with MODEL_PROVIDER=anthropic (it
-// needs ANTHROPIC_API_KEY in .dev.vars; ask the owner first). Results are cached under the prompt
-// version, so after changing the prompt, bump PROMPT_VERSION (worker/decode.ts) or a run just reads
-// the old replies back (x-cache HIT). Comparing models needs a fresh local store per model
+// Every new sentence is a model call: a billed Claude call with the local default
+// (.dev.vars.example: MODEL_PROVIDER=anthropic, ~$0.02 per run with Haiku 5.5; ask the owner
+// first), or one on the account's free Workers AI allocation with `wrangler dev --var
+// MODEL_PROVIDER:workers-ai`. Results are cached under the prompt version, so after changing the
+// prompt, bump PROMPT_VERSION (worker/decode.ts) or a run just reads the old replies back (x-cache
+// HIT). Comparing models needs a fresh local store per model
 // (`wrangler dev --persist-to <dir>`), since the cache key doesn't name the model.
 
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";

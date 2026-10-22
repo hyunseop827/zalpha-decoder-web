@@ -60,10 +60,13 @@
     // allocation (it resets at 00:00 UTC). "0" stops Workers AI calls; as the primary's cap it
     // pauses all new decodes.
     "GLOBAL_DAILY_LIMIT": "400",
-    // Anthropic calls per Korean day across everyone, retries included (~$0.0004 each with Haiku
-    // 5.5, measured 2026-10-22). "0" stops Anthropic calls; as the primary's cap it pauses all
-    // new decodes.
-    "PAID_DAILY_LIMIT": "400",
+    // Anthropic calls per Korean day across everyone, retries included (~$0.0004-0.001 each with
+    // Haiku 5.5, measured 2026-10-22, so at most ~$1.2-3 a day). "0" stops Anthropic calls; as the
+    // primary's cap it pauses all new decodes. Free-plan budget: every answered new sentence is one
+    // KV write (1,000 a day) and up to ~17 D1 row writes (100,000 a day), so past ~970 new
+    // sentences a UTC day answers stop being cached and the popular list stops updating until
+    // 09:00 KST.
+    "PAID_DAILY_LIMIT": "3000",
     "POPULAR_MIN_COUNT": "3",
     "ALLOWED_ORIGINS": "https://zalpha-decoder-web.hs827.workers.dev",
     "DEBUG_META": "0"
