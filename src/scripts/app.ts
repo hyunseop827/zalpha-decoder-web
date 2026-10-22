@@ -523,13 +523,13 @@ async function loadPopular() {
   }
   const all = data.lists ?? [];
   const lists = all.filter((list) => list.items?.length);
-  // "2026년 10월 인기 표현" when both lists are from the same month; early in a month one language
+  // "2026년 10월 인기 단어" (the owner's wording) when both lists are from the same month; early in a month one language
   // can still show last month's list, so then each list names its own month. With nothing to list
   // yet, the panel still shows (its column would otherwise sit empty on wide screens) with a short
   // line instead, titled with the month the server is counting.
   const months = new Set((lists.length ? lists : all).map((list) => list.month));
   const shared = months.size === 1 ? [...months][0]! : null;
-  popularTitle.textContent = shared ? `${monthLabel(shared)} 인기 표현` : "인기 표현";
+  popularTitle.textContent = shared ? `${monthLabel(shared)} 인기 단어` : "인기 단어";
   popularNote.textContent = lists.length ? POPULAR_NOTE : POPULAR_EMPTY;
   popularLists.replaceChildren(
     ...lists.map((list) => {
