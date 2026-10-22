@@ -857,7 +857,7 @@ describe("Anthropic first, Workers AI as the backup", () => {
     expect(primary.calls).toBe(1);
     expect(backup.calls).toBe(1);
     expect(events.filter((e) => e.event === "reserve_error")).toEqual([
-      expect.objectContaining({ provider: "anthropic", attempt: 2, msg: expect.stringContaining("보조 모델이 켜져 있으면") }),
+      expect.objectContaining({ provider: "anthropic", attempt: 2, msg: expect.stringContaining("D1 오류") }),
     ]);
     expect(events.filter((e) => e.event === "decode")).toEqual([
       expect.objectContaining({ provider: "workers-ai", fallback: "paid_failed" }),

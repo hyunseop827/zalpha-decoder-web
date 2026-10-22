@@ -391,8 +391,9 @@ export async function handleDecode(
   // Contact-like input (phone numbers, emails, handles) is shown but never stored (owner decision
   // 2026-10-19); countExpressions skips it too. An answer from the free backup (Anthropic first,
   // Claude couldn't answer) isn't stored either: the same sentence gets Claude again once it is
-  // back, and the KV free plan's 1,000 writes per UTC day stay enough for two Korean days of the
-  // Claude cap that one UTC day overlaps.
+  // back, and it saves KV writes. The KV free plan allows 1,000 writes per UTC day (about 976
+  // answers next to the hourly popular.json): past that a put fails (store_error), the answer is
+  // still shown, and the same sentence is a new billed miss next time.
   const freeBackup = fallback !== undefined && LANE[adapter.provider] === "free";
   if (!looksLikeContactInfo(text) && !freeBackup) {
     ctx.waitUntil(

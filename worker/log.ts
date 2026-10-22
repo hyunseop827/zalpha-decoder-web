@@ -15,11 +15,11 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
   reserve_error: (f) =>
     f.fallback
       ? "보조 모델의 재시도 자리를 D1에 잡지 못해서 재시도를 건너뛰었어요. 모델 장애가 아니라 D1 오류예요."
-      : "재시도 자리를 D1에 잡지 못해서 재시도를 건너뛰었어요. 모델 장애가 아니라 D1 오류예요. 보조 모델이 켜져 있으면 보조 모델이 답해요.",
+      : "재시도 자리를 D1에 잡지 못해서 재시도를 건너뛰었어요. 모델 장애가 아니라 D1 오류예요. 보조 모델은 MODEL_FALLBACK_ON이 any일 때만 답하고, 지금 운영 설정(limits)에서는 방문자가 '잠시 후 다시'를 받아요.",
   decode_error: (f) =>
     f.fallback
       ? "보조 모델로 디코드하다 예상하지 못한 오류가 났어요. 코드 문제일 수 있어요. 모델 장애로 처리했어요."
-      : "디코드하다 예상하지 못한 오류가 났어요. 코드 문제일 수 있어요. 모델 장애로 처리했고, 보조 모델이 켜져 있으면 보조 모델이 답해요.",
+      : "디코드하다 예상하지 못한 오류가 났어요. 코드 문제일 수 있어요. 모델 장애로 처리했어요. 보조 모델은 MODEL_FALLBACK_ON이 any일 때만 답하고, limits에서는 방문자가 '잠시 후 다시'를 받아요.",
   cleanup_error: (f) => `지난 데이터(${f.table})를 지우지 못했어요. 다음 정각에 다시 해요.`,
   usage_error: () => "모델 호출 수를 읽지 못했어요.",
   popular_error: () => "인기 목록을 다시 만들지 못했어요. 다음 정각에 다시 해요.",
@@ -51,12 +51,14 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
   count: (f) => turnstileServerProblem(f.turnstile),
   model_skipped: (f) =>
     f.reason === "no_key"
-      ? "MODEL_PROVIDER가 anthropic인데 ANTHROPIC_API_KEY가 없어서 건너뛰었어요. 보조 모델이 있으면 보조 모델이 답해요."
+      ? "MODEL_PROVIDER가 anthropic인데 ANTHROPIC_API_KEY가 없어서 Claude를 건너뛰었어요. 지금 운영 설정(MODEL_FALLBACK_ON=limits)에서는 보조 모델도 부르지 않아 새 문장이 모두 실패해요. 키를 바로 넣으세요(npx wrangler secret put ANTHROPIC_API_KEY)."
       : undefined,
   model_call: (f) => {
     if (f.error === "config") return "AI 요청이 거절됐어요. API 키·권한·모델 이름·실행 지역을 확인하세요.";
     if (f.error === "credit") {
-      return "Anthropic 크레딧이 떨어졌어요. Anthropic Console(Plans & Billing)에서 충전하세요. 그동안 새 문장은 보조 모델(Gemma)이 답해요.";
+      return f.fallback
+        ? "보조로 부른 Claude의 크레딧이 떨어졌거나 월 사용 한도에 닿았어요. Anthropic Console(Plans & Billing, Limits)을 확인하세요."
+        : "Anthropic 크레딧이 떨어졌거나 Console의 월 사용 한도에 닿았어요. Anthropic Console(Plans & Billing, Limits)을 확인하세요. 그동안 새 문장은 보조 모델이 켜져 있고 그 상한이 남아 있으면 보조 모델(Gemma)이 답해요.";
     }
     if (f.error === "quota") return "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.";
     // Only Claude's failures get a line: it is the primary model since 2026-10-22, and Workers AI
@@ -67,7 +69,9 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     }
     if (f.error === "rate_limited") return "Claude가 요청 한도(429)에 걸렸어요. 보조 모델이 켜져 있으면 보조 모델이 답해요.";
     if (f.error === "unavailable") {
-      return "Claude가 응답하지 않았어요(장애·과부하·시간 초과). 사용자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요).";
+      return Number(f.attempt) > 1
+        ? "Claude가 두 번 다 응답하지 않았어요(장애·과부하·시간 초과). 방문자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요)."
+        : "Claude가 응답하지 않아서(장애·과부하·시간 초과) 한 번 더 불러요.";
     }
     return undefined;
   },

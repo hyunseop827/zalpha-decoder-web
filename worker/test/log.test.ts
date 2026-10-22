@@ -23,7 +23,14 @@ describe("log", () => {
     expect(line("model_call", { ok: false, error: "unavailable" })).not.toHaveProperty("msg");
     expect(line("model_call", { provider: "anthropic", ok: false, error: "unavailable" }).msg).toContain("Claude");
     expect(line("model_call", { provider: "anthropic", ok: false, error: "rate_limited" }).msg).toContain("Claude");
-    expect(line("model_call", { provider: "anthropic", ok: false, error: "credit" }).msg).toContain("크레딧이 떨어졌어요");
+    expect(line("model_call", { provider: "anthropic", ok: false, error: "credit" }).msg).toContain("크레딧이 떨어졌거나");
+    expect(line("model_call", { provider: "anthropic", fallback: "free_cap", ok: false, error: "credit" }).msg).toContain(
+      "보조로 부른 Claude의 크레딧",
+    );
+    // A first outage is retried; only the second one reaches the visitor.
+    expect(line("model_call", { provider: "anthropic", attempt: 1, ok: false, error: "unavailable" }).msg).toContain("한 번 더 불러요");
+    expect(line("model_call", { provider: "anthropic", attempt: 2, ok: false, error: "unavailable" }).msg).toContain("두 번 다");
+    expect(line("model_skipped", { provider: "anthropic", reason: "no_key" }).msg).toContain("키를 바로 넣으세요");
     expect(line("model_call", { provider: "anthropic", ok: false, error: "rate_limited" }).msg).toContain("요청 한도(429)");
     expect(line("model_call", { provider: "anthropic", ok: false, error: "bad_reply" })).not.toHaveProperty("msg");
     expect(line("model_call", { provider: "anthropic", fallback: "free_cap", ok: false, error: "unavailable" }).msg).toContain(
