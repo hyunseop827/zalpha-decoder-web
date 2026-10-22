@@ -56,7 +56,8 @@ const FALLBACK_WARNING_CALLS = 3;
  * the day resets. Never throws: a failed query must not stop the popular rebuild.
  *
  * With Anthropic the primary, Workers AI is only called as the backup, so each of today's ai_daily
- * calls is one Claude couldn't answer (cap full, failures, no key). From 3 on, a `fallback_warning`
+ * calls is one Claude couldn't answer (with MODEL_FALLBACK_ON "limits": cap full, credit or usage
+ * limit used up, a 429; with "any" also failures and no key). From 3 on, a `fallback_warning`
  * line every hour until 00:00 UTC, with the paid count so the msg can tell a full cap from a
  * failing Claude. It counts calls (retries included) over the whole UTC day, so it keeps firing
  * after Claude is back, and on a day MODEL_PROVIDER was workers-ai for a while it counts those

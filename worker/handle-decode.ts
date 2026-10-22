@@ -23,7 +23,7 @@ const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 30;
 const DEFAULT_DAILY_LIMIT = 30;
 const DEFAULT_GLOBAL_DAILY_LIMIT = 400;
-// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 400).
+// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 3000).
 // With Anthropic as the primary that pauses new decodes.
 const DEFAULT_PAID_DAILY_LIMIT = 0;
 
@@ -121,9 +121,10 @@ const isInputFault = (kind?: FailureKind) => kind === "invalid_output" || kind =
  * 1. normalize → keys      2. KV cache → hit returns immediately
  * 3. misses only: kill switch (DAILY_LIMIT, or the primary model's cap, "0") → Turnstile →
  *    per-person limit (KST day)
- * 4. primary model (MODEL_PROVIDER) under its cap, +1 retry. If it can't answer (cap, quota,
- *    two failures, a rejected key or a Claude 429 with no retry, no key): the backup
- *    (MODEL_FALLBACK) under its own cap, +1 retry
+ * 4. primary model (MODEL_PROVIDER) under its cap, +1 retry (a refusal's retry carries the site's
+ *    context). If it can't answer: the backup (MODEL_FALLBACK) under its own cap, +1 retry. With
+ *    MODEL_FALLBACK_ON "limits" (production) only when the primary's cap, quota or credit ran out
+ *    or it hit a 429; with "any" for every failure (two failures, a rejected key, no key, ...)
  * 5. KV put (30 days, records the model that answered) + expression counts
  *
  * Counts go to the expressions in result.terms, at most once per person per KST day. On a hit

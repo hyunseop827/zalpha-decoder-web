@@ -70,7 +70,7 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     if (f.error === "rate_limited") return "Claude가 요청 한도(429)에 걸렸어요. 보조 모델이 켜져 있으면 보조 모델이 답해요.";
     if (f.error === "unavailable") {
       return Number(f.attempt) > 1
-        ? "Claude가 두 번 다 응답하지 않았어요(장애·과부하·시간 초과). 방문자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요)."
+        ? "Claude가 재시도에서도 응답하지 않았어요(장애·과부하·시간 초과). 방문자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요)."
         : "Claude가 응답하지 않아서(장애·과부하·시간 초과) 한 번 더 불러요.";
     }
     return undefined;
