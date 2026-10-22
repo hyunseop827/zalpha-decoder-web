@@ -28,6 +28,10 @@ const POPULAR_LIST_NAME: Record<Direction, string> = { "en-ko": "영어 표현",
 const POPULAR_NOTE = "많이 찾은 순서예요. 누르면 바로 디코드해요.";
 // No expression has reached POPULAR_MIN_COUNT this month yet (the first days of a month, or a quiet site).
 const POPULAR_EMPTY = "아직 집계 중이에요. 여러 번 찾은 표현이 생기면 여기에 올라와요.";
+// In the side column on wide screens each list shows this many until "10위까지 보기", so the column
+// isn't much taller than the decoder beside it. Phones always show all (they scroll sideways).
+const POPULAR_PREVIEW = 5;
+const POPULAR_MORE = { closed: "10위까지 보기", open: "접기" };
 
 const MAX_CHARS = 200;
 const STYLES: Style[] = ["formal", "casual", "meme"];
@@ -104,6 +108,7 @@ const popular = $("popular");
 const popularTitle = $("popular-title");
 const popularNote = $("popular-note");
 const popularLists = $("popular-lists");
+const popularMore = $<HTMLButtonElement>("popular-more");
 const themeToggle = $<HTMLButtonElement>("theme-toggle");
 const turnstileBox = $("turnstile");
 
@@ -535,14 +540,27 @@ async function loadPopular() {
         ? POPULAR_LIST_NAME[list.direction]
         : `${POPULAR_LIST_NAME[list.direction]} · ${monthLabel(list.month)}`;
       const ol = document.createElement("ol");
-      ol.append(...list.items.map((item) => popularItem(item, list.direction)));
+      ol.append(
+        ...list.items.map((item, i) => {
+          const li = popularItem(item, list.direction);
+          li.classList.toggle("pop-extra", i >= POPULAR_PREVIEW);
+          return li;
+        }),
+      );
       group.append(heading, ol);
       return group;
     }),
   );
+  popularMore.hidden = !lists.some((list) => list.items.length > POPULAR_PREVIEW);
   renderPopularDisabled();
   popular.hidden = false;
 }
+
+popularMore.addEventListener("click", () => {
+  const open = popular.classList.toggle("is-open");
+  popularMore.setAttribute("aria-expanded", String(open));
+  popularMore.textContent = open ? POPULAR_MORE.open : POPULAR_MORE.closed;
+});
 
 function monthLabel(month: string): string {
   const [year, m] = month.split("-");

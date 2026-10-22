@@ -686,6 +686,11 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* Only the side column folds its lists; a phone's rows already show all ten. */
+.pop-more {
+  display: none;
+}
+
 /* Wide screens: the decoder keeps about the width it had alone, and the popular list sits in a
    300px column to its right as a ranked list: rank, expression, count. */
 @media (min-width: 960px) {
@@ -745,11 +750,34 @@ textarea:focus-visible {
     min-width: 0;
     max-width: none;
   }
+
+  .popular:not(.is-open) .pop-extra {
+    display: none;
+  }
+
+  .pop-more {
+    display: block;
+    width: 100%;
+    min-height: 38px;
+    margin-top: 12px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .pop-more:hover {
+    color: var(--text);
+  }
 }
 
 /* Touch screens that are wide (tablets in landscape) keep finger-sized rows. */
 @media (min-width: 960px) and (pointer: coarse) {
-  .pop-item {
+  .pop-item,
+  .pop-more {
     min-height: 44px;
   }
 }
