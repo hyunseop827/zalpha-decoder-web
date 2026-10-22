@@ -17,7 +17,8 @@
     "unblock": "node scripts/expressions.mjs unblock",
     "blocked": "node scripts/expressions.mjs list",
     "top": "node scripts/expressions.mjs top",
-    "uncache": "node scripts/uncache.mjs"
+    "uncache": "node scripts/uncache.mjs",
+    "uncache:local": "node scripts/uncache.mjs --local"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
