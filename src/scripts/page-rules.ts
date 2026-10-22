@@ -14,7 +14,8 @@ export type FailureCode = Exclude<ErrorCode, UnshownServerCode> | PageErrorCode;
 
 // A new server code in worker/http.ts fails the typecheck here until it has a message.
 export const ERRORS = {
-  invalid_input: "1~200자 사이로 입력해 주세요.",
+  // The page checks emptiness, length and punctuation itself; this one is for a tab opened before a deploy.
+  invalid_input: "글자를 넣어 1~200자로 입력해 주세요. 문장부호만으로는 디코드할 수 없어요.",
   forbidden_origin: "이 주소에서는 지금 디코드할 수 없어요. 사이트 설정 문제라 다시 시도해도 같아요.",
   turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
   // Per-person limit and the Claude cap reset at Korean midnight; the Workers AI cap and quota at 00:00 UTC (09:00 KST).
@@ -61,4 +62,18 @@ export function failureCode(status: number, body: unknown): FailureCode {
 /** The Korean message for a failure code; anything unexpected gets the generic one. */
 export function errorMessage(code: string): string {
   return isFailureCode(code) ? ERRORS[code] : GENERIC_ERROR;
+}
+
+// What normalizeInput (worker/text.ts) turns into spaces when nothing else is around it:
+// whitespace, sentence punctuation, quote marks and apostrophes. normalizeInput needs lookbehind
+// for the apostrophes and periods it keeps inside words and numbers; a string of only these
+// characters has none of those, so a plain character class gives the same answer. A test
+// compares the two on every Unicode character.
+const NOTHING_TO_DECODE = /^[\s.,!?¡¿…‥~〜。、"“”„‟«»「」『』—–'‘’ʼ`´]*$/u;
+
+/** True for input like "???" or "「」": normalizeInput leaves nothing, so the server would refuse it. */
+export function isPunctuationOnly(text: string): boolean {
+  // The same first steps as normalizeInput: NFC (U+1FEF becomes "`"), then full-width ASCII ("？").
+  const folded = text.normalize("NFC").replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  return folded.trim() !== "" && NOTHING_TO_DECODE.test(folded);
 }

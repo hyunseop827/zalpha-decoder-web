@@ -1,6 +1,6 @@
 // Same detection rule the API uses for direction "auto".
 import { type Direction, detectDirection } from "../../worker/text";
-import { ERRORS, errorMessage, failureCode } from "./page-rules";
+import { errorMessage, failureCode, isPunctuationOnly } from "./page-rules";
 
 type Style = "formal" | "casual" | "meme";
 
@@ -67,6 +67,9 @@ const EMPTY_MESSAGES = [
   "빈칸으로는 어렵습니다...",
   "이건 sub3 행동입니다.",
 ];
+const TOO_LONG = "1~200자 사이로 입력해 주세요.";
+// "???" and the like: caught here so it costs no request and no Turnstile token.
+const PUNCTUATION_ONLY = "문장부호만으로는 디코드할 수 없어요. 단어나 이모지를 넣어 주세요.";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -300,7 +303,12 @@ async function decode(raw: string) {
     return;
   }
   if ([...text].length > MAX_CHARS) {
-    showMessage(ERRORS.invalid_input);
+    showMessage(TOO_LONG);
+    return;
+  }
+  if (isPunctuationOnly(text)) {
+    showMessage(PUNCTUATION_ONLY);
+    input.focus();
     return;
   }
   // Clear the last message, except the "tick the box" hint while the checkbox is still waiting.

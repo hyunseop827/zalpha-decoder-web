@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ERRORS, GENERIC_ERROR, errorMessage, failureCode } from "../../src/scripts/page-rules";
+import { ERRORS, GENERIC_ERROR, errorMessage, failureCode, isPunctuationOnly } from "../../src/scripts/page-rules";
 import type { ErrorCode } from "../http";
+import { normalizeInput } from "../text";
 
 // Every server code; the Record type makes the typecheck fail when worker/http.ts gains one.
 const SERVER_CODES = Object.keys({
@@ -82,5 +83,56 @@ describe("errorMessage", () => {
     expect(errorMessage("Cannot read properties of undefined")).toBe(GENERIC_ERROR);
     expect(errorMessage("toString")).toBe(GENERIC_ERROR);
     expect(errorMessage("__proto__")).toBe(GENERIC_ERROR);
+  });
+});
+
+/** What the server does with the text: refuses it as invalid_input when normalizeInput empties it. */
+const serverRefuses = (text: string) => text.trim() !== "" && normalizeInput(text) === "";
+
+describe("isPunctuationOnly", () => {
+  it("flags punctuation-only input", () => {
+    for (const text of ["???", "!!!", "...", "~~~", "「」", "'''", "... ?", "？？", "´´", "“”", "…", "。、", "——"]) {
+      expect(isPunctuationOnly(text), text).toBe(true);
+    }
+  });
+
+  it("lets real input through", () => {
+    for (const text of [":)", "💀", "---", "ㅋ", "a?", "1,", "１.２", "?!ㅋ", "<3", "-_-", "^^", "ㅠㅠ...", "#", "*"]) {
+      expect(isPunctuationOnly(text), text).toBe(false);
+    }
+    // Blank input gets the empty-input message first.
+    expect(isPunctuationOnly("")).toBe(false);
+    expect(isPunctuationOnly("   ")).toBe(false);
+    expect(isPunctuationOnly("\u3000")).toBe(false);
+  });
+
+  it("agrees with normalizeInput on every character", () => {
+    const mismatches: string[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      const ch = String.fromCodePoint(cp);
+      if (isPunctuationOnly(ch) !== serverRefuses(ch)) mismatches.push(`U+${cp.toString(16).toUpperCase()}`);
+    }
+    expect(mismatches).toEqual([]);
+    // About a second for 1.1 million characters; the room is for a busy machine.
+  }, 20_000);
+
+  it("agrees with normalizeInput on pairs of characters", () => {
+    const emptied: string[] = [];
+    for (let cp = 0; cp <= 0xffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      if (serverRefuses(String.fromCharCode(cp))) emptied.push(String.fromCharCode(cp));
+    }
+    expect(emptied).toContain("?");
+    // Letters, digits and symbols next to the punctuation; U+0301 is a combining accent.
+    const others = [" ", "a", "Z", "ㅋ", "한", "1", "-", ":", ")", "_", "💀", "\u0301", "\u3000"];
+    const chars = [...emptied, ...others];
+    const mismatches: string[] = [];
+    for (const a of chars) {
+      for (const b of chars) {
+        if (isPunctuationOnly(a + b) !== serverRefuses(a + b)) mismatches.push(JSON.stringify(a + b));
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 });
