@@ -17,13 +17,13 @@ worker/           서버 (Cloudflare Worker): /api/*, 매시 Cron
   providers/      모델 연결 (Workers AI, Anthropic)
   test/           자동 테스트
 migrations/       D1 표를 만드는 SQL
-scripts/          번역 평가 세트 실행·채점(run-samples.mjs, eval-score.ts), 운영 명령(expressions.mjs), 빌드 전 사이트 키 확인
+scripts/          번역 평가 세트 실행·채점(run-samples.mjs, eval-score.ts), 운영 명령(expressions.mjs), 빌드 전 사이트 키 확인, 빌드 뒤 화면 스크립트 검사
 wrangler.jsonc    Cloudflare 설정 (Worker, KV, D1, Cron, 정적 파일)
 astro.config.mjs  사이트 빌드 설정
 package.json      설치 목록과 명령 (dev, check, deploy …)
 ```
 
-한 저장소, 한 `package.json`이다. 사이트(`src/`)와 서버(`worker/`)가 같은 설치를 쓰고, 방향 감지 코드(`worker/text.ts`)는 사이트에서도 그대로 가져다 쓴다.
+한 저장소, 한 `package.json`이다. 사이트(`src/`)와 서버(`worker/`)가 같은 설치를 쓰고, 방향 감지 코드(`worker/text.ts`)는 사이트에서도 그대로 가져다 쓴다. 그래서 이 파일 가운데 화면이 가져가는 코드에는 정규식 lookbehind를 쓰지 않는다. 오래된 아이폰 Safari가 읽지 못해 화면 스크립트 전체가 멈추기 때문이다([CI/CD](#cicd)의 화면 스크립트 검사).
 
 사이트와 API는 하나의 Worker(`zalpha-decoder-web`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `dist/`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
 
@@ -35,8 +35,9 @@ POST /api/decode
             → Turnstile 검증
             → D1 1인 일일 제한(한국 날짜, 30회)
             → 주 모델(MODEL_PROVIDER, 지금 Claude) 호출. 실패하면 1회 재시도
+              (Claude의 429·거절은 재시도하지 않는다)
               (호출마다 그 모델의 D1 상한에서 1회를 먼저 잡는다. Claude는 한국 날짜 400회)
-            → 주 모델이 답하지 못하면(상한, 할당 소진, 두 번 실패, 키 없음)
+            → 주 모델이 답하지 못하면(상한, 할당 소진, 두 번 실패, 429, 키 없음)
               보조 모델(MODEL_FALLBACK, 지금 Workers AI) 1회
               (Workers AI는 UTC 날짜 400회. 재시도는 자리가 하나 더 남을 때만)
             → KV 저장(30일) + D1 표현 집계 → 응답
@@ -118,7 +119,12 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - `npm run dev`의 로컬 DB에 하려면 `--` 뒤에 `--local`을 붙인다(`npm run blocked -- --local`, `npm run block -- "표현" --local`). `--` 앞에 붙이면 npm이 자기 옵션으로 가져가서 배포된 DB에 실행된다. 그 밖의 옵션은 거절한다.
 - SQL은 `scripts/expressions-sql.ts`에 있고, 테스트(`worker/test/block.test.ts`)가 같은 SQL을 테스트 DB에서 돌린다.
 
-연락처로 보는 것(`looksLikeContactInfo`): 이메일(그대로 쓴 것과 `(at)`, `[dot]`, `골뱅이`, `닷`처럼 풀어 쓴 것), URL, 도메인(`.com`, `.kr`, `.io` 등), 3자 이상 `@아이디`, 숫자 8자리 이상이 이어진 것(공백이나 `- . _ / ( )`로 나뉘어 있어도, `+82 10 1234 5678` 등). 슬랭에 나오는 짧은 숫자(`6 7`, `24/7`, `2024년`)는 걸리지 않는다.
+연락처로 보는 것(`looksLikeContactInfo`): 이메일(그대로 쓴 것, `(at)`·`[dot]`·`골뱅이`·`닷`처럼 풀어 쓴 것, `john@gmail dot com`·`john @ gmail . com`처럼 `@`는 그대로 두고 점만 풀어 쓴 것), URL, 도메인(`.com`, `.kr`, `.io` 등), 3자 이상 `@아이디`, 숫자 8자리 이상이 이어진 것(공백이나 `- . _ / ( )`로 나뉘어 있어도, `+82 10 1234 5678` 등). 슬랭에 나오는 짧은 숫자(`6 7`, `24/7`, `2024년`)는 걸리지 않는다.
+
+- 점만 풀어 쓴 꼴: `dot`, `(dot)`, `[dot]`, `닷`, `점`. 예: `john@gmail (dot) com`, `john@ gmail dot com`, `john@gmail 점 com`, `내 메일 john@gmail dot com 으로 보내줘`는 모두 연락처다(2026-10-22).
+- 띄어 쓴 점(`.`)은 세 가지가 다 맞을 때만 센다. 진짜 `@` 뒤에 있고, 점 앞에 공백이 있고, 끝이 메일 주소다운 말(`com`, `net`, `org`, `kr`, `io`, `edu`, `gov`)이어야 한다. 그래서 `john@gmail .com`, `john@gmail . com`은 연락처다. 채팅에서는 `@`를 "에서"(at)로도 쓰므로 `u @ school . me too`, `chill@ home . ai is cool`은 걸리지 않는다(`me`, `ai`는 메일 끝으로 치지 않는다). `look at this . me too`처럼 `at` 뒤의 띄어 쓴 점은 문장 끝으로 보고, `me@home. me too`처럼 점 뒤에만 공백이 있는 것도 걸리지 않는다. `meet @ 7`, `dot com bubble`도 그대로 통과한다.
+- 아직 놓치는 것: 붙여 쓴 "닷컴"(`john@gmail닷컴`, `john@gmail 닷컴`, `john@gmail닷com`), `john@gmail dotcom`, 점 뒤에만 띄운 `john@gmail. com`, 전각 `＠`(`john＠gmail dot com`). 붙여 쓴 "닷컴"은 나중으로 미뤘다([후속 작업](docs/FOLLOW-UP.md)).
+- 연락처로 보이면 답은 보여 주지만 KV에 저장하지 않고 인기 집계에도 넣지 않는다. 표현이 이렇게 보이면 `listable = 0`이다. 규칙을 넓히기 전에 캐시된 문장은 최대 30일 그대로 남는다.
 
 ## API
 
@@ -155,16 +161,16 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 
 | 상태 | code | 뜻 |
 | --- | --- | --- |
-| 400 | `invalid_json`, `invalid_input` | 본문이나 입력값이 잘못됨 |
-| 403 | `turnstile_failed` | 캐시 미스인데 Turnstile 검증 실패 |
-| 403 | `forbidden_origin` | `ALLOWED_ORIGINS`에 없는 출처 |
+| 400 | `invalid_json`, `invalid_input` | 본문이나 입력값이 잘못됨. 빈 입력, 200자 초과, 문장부호만 있는 입력(`???`)도 `invalid_input`이다. 지금 화면은 이런 입력을 보내기 전에 막는다([화면](#화면)) |
+| 403 | `turnstile_failed` | 캐시 미스인데 Turnstile 검증 실패. Cloudflare 확인 서버(siteverify)가 5초 안에 답하지 않을 때도 이것이다(`decode` 줄에 `turnstile: "siteverify_timeout"`). 1인 일일 제한과 모델 자리를 쓰기 전에 멈춘다 |
+| 403 | `forbidden_origin` | `ALLOWED_ORIGINS`에 없는 출처. 본문을 읽기 전에 멈추고, `decode` 줄(`rejected: "forbidden_origin"`)에 그 출처의 호스트 이름과 `msg`가 남는다 |
 | 413 | `payload_too_large` | 본문 8KB 초과. `Content-Length`가 8KB를 넘으면 읽지 않고, 없으면 8KB까지만 읽고 끊는다 |
 | 429 | `daily_limit` | 이 사람의 오늘(한국 날짜) 새 디코드 횟수 초과. `retry-after`는 한국 시간 자정까지 남은 초 |
-| 502 | `decode_failed` | 두 모델 모두 답을 내지 못했고, 그중 하나라도 이 입력에 쓸 수 없는 답을 냄(검증 두 번 실패, 거절, 출력이 잘림). 예: Claude가 두 번 다 형식이 틀린 답을 내고 Workers AI는 장애였을 때. 이 사람의 일일 제한 1회는 돌려주지 않는다 |
+| 502 | `decode_failed` | 두 모델 모두 답을 내지 못했고, 그중 하나라도 이 입력에 쓸 수 없는 답을 냄(검증 두 번 실패, 거절 1번, 출력이 두 번 잘림). 거절은 다시 묻지 않으므로 1번으로 끝난다. 예: Claude가 두 번 다 형식이 틀린 답을 내고 Workers AI는 장애였을 때, Claude가 거절하고 보조가 없을 때. 이 사람의 일일 제한 1회는 돌려주지 않는다 |
 | 503 | `new_decodes_paused` | `DAILY_LIMIT`나 주 모델의 상한이 `0`이라 새 디코드를 멈춤. 지금은 `PAID_DAILY_LIMIT`가 주 모델의 상한이다(Workers AI가 먼저면 `GLOBAL_DAILY_LIMIT`). 보조 모델의 상한을 `0`으로 두면 보조만 꺼진다. 캐시 적중은 계속 응답한다 |
 | 503 | `daily_cap_reached` | 주 모델의 상한이 찼고, 보조 모델도 답하지 못함(보조 없음, 키 없음, 상한 `0`, 상한이 참, 무료 할당 소진, 장애·키 오류·속도 제한). Workers AI가 먼저일 때는 무료 할당이 끝났는데 Claude 상한도 찼을 때도 나간다. `retry-after`는 보조 모델도 상한이 찼거나 할당이 끝났으면 둘 중 먼저 풀리는 쪽까지, 아니면 주 모델 상한이 풀릴 때까지 남은 초다. Claude 상한은 한국 시간 자정, Workers AI 상한은 UTC 자정(한국 시간 오전 9시)에 풀린다. 예: 한국 시간 12:00에 두 상한이 모두 찼으면 `retry-after`는 12시간, 05:00이면 4시간. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
 | 503 | `quota_exhausted` | Workers AI가 주 모델일 때만 나간다. Workers AI 무료 처리량이 소진됐고(재시도하지 않음), 보조(Claude)도 답하지 못함(보조 없음, 키 없음, 장애·키 오류·속도 제한). Claude 상한까지 찼으면 `daily_cap_reached`다. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
-| 503 | `model_busy` | 주 모델이 속도 제한(429)으로 답하지 못했고, 보조 모델도 답하지 못함. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
+| 503 | `model_busy` | 주 모델이 속도 제한(429)으로 답하지 못했고, 보조 모델도 답하지 못함. Claude의 429는 재시도하지 않는다(Workers AI의 `3040`·429는 1회 재시도). 그래서 보조가 없으면(`MODEL_FALLBACK` 빈 값) Claude 429 한 번에 바로 이것이 나간다. Claude가 429에 `retry-after`(초)를 주었으면 그 값을 `retry-after`로 붙인다(올림, 최대 600초. 날짜 형식이나 0은 무시하고 헤더를 붙이지 않는다). 주 모델의 429만 보므로, Workers AI가 먼저일 때는 보조 Claude가 값을 주어도 붙지 않는다. 화면은 아직 이 헤더를 읽지 않는다. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
 | 503 | `model_unavailable` | 어느 모델도 답하지 못함. 주 모델 쪽 이유가 장애(5xx, 529, 시간 초과), 요청 거절(키 오류, 크레딧 부족, 없는 모델), 키 없음 중 하나이고, 보조 모델도 답하지 못했다. 화면에는 "지금 번역 모델에 연결하지 못했어요. 잠시 후 다시 시도해 주세요. 이미 번역된 표현은 계속 볼 수 있어요."가 나온다. 2026-10-22 전에는 이 경우 `502 decode_failed`가 나갔다. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
 | 503 | `storage_limit` | 무료 플랜의 하루 D1(읽기 500만 행·쓰기 10만 행) 또는 KV 한도 초과. `retry-after`는 UTC 자정(한국 시간 오전 9시)까지 남은 초. 이때는 캐시 적중과 `/api/popular`도 같은 응답이 나갈 수 있다 |
 | 500 | `internal` | 그 밖의 처리하지 못한 오류(`unhandled` 로그). `MODEL_PROVIDER`에 모르는 값이 들어가도 캐시 미스마다 이것이 나간다. 누구의 일일 제한도 쓰기 전에 멈추고, 캐시 적중은 계속 응답한다 |
@@ -187,6 +193,62 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - `count`는 그달 동안 그 표현을 찾은 사람 수를 날짜별로 더한 값이다(한 사람은 하루 1번).
 - 첫 갱신 전이나 월별 목록 이전 형식이 KV에 남아 있으면 `{ "generated_at": null, "lists": [] }`이다.
 
+## 화면
+
+화면 스크립트는 `src/scripts/app.ts`다. 화면 요소를 건드리지 않는 규칙(오류 문구, 문장부호 검사, 시간 계산)은 `src/scripts/page-rules.ts`에 두고 테스트(`worker/test/page-rules.test.ts`)로 확인한다.
+
+### 보내기 전에 막는 입력
+
+- 빈 입력, 200자 초과, 문장부호만 있는 입력은 서버에 보내지 않는다. 요청도 Turnstile 토큰도 쓰지 않고, 버튼도 "확인 중…"으로 바뀌지 않는다.
+- 문장부호만 있을 때(`???`, `...!!`, `「」`): "문장부호만으로는 디코드할 수 없어요. 단어나 이모지를 넣어 주세요."
+- 문장부호의 기준은 서버의 입력 정규화(`normalizeInput`)가 지우는 글자와 똑같다. 공백과 41자(`. , ! ? … ~`, 따옴표, 아포스트로피, 대시, 전각 `？` 등)다. 테스트가 모든 유니코드 글자와 두 글자 짝으로 두 쪽을 비교하므로, 한쪽 목록만 고치면 테스트가 깨진다.
+- 이모지와 이모티콘(`💀`, `:)`, `<3`, `-_-`, `^^`, `---`)은 예전처럼 서버로 보낸다.
+- 배포 전에 열어 둔 탭은 이 검사가 없어서 서버의 `invalid_input`을 받는다. 그때는 "글자를 넣어 1~200자로 입력해 주세요. 문장부호만으로는 디코드할 수 없어요."가 나온다.
+
+### 시간 제한
+
+| 단계 | 제한 | 넘으면 |
+| --- | --- | --- |
+| Turnstile 스크립트 불러오기 | 10초. 불러오기를 시작한 때부터 센다(입력창에 처음 포커스할 때, 포커스 없이 인기 표현을 눌렀으면 첫 디코드 때) | 토큰 없이 보낸다. 캐시 적중은 그대로 나오고, 새 문장은 `turnstile_failed`가 되어 아래 `TURNSTILE_SLOW` 문구가 나온다 |
+| Turnstile 토큰 기다리기 | 30초(예전과 같다). 스크립트가 다 온 뒤부터 센다 | 토큰 없이 보낸다 |
+| 디코드 요청 | 90초. 응답 본문을 다 읽을 때까지 포함한다 | `timeout` 문구. 앞의 결과는 화면에 그대로 남는다 |
+
+- 10초는 디코드마다 새로 세지 않는다. 예: 10:00:00에 입력창을 눌렀는데 스크립트가 오지 않는다. 10:00:05에 누른 디코드는 5초만 기다리고, 10:00:30에 누른 디코드는 기다리지 않고 바로 보낸다. 스크립트 태그는 그대로 두므로 늦게라도 오면 위젯이 뜨고, 그다음 디코드는 토큰을 받는다. 불러오기가 오류로 실패했으면(광고 차단기 등) 다음 디코드가 새로 불러오고 10초를 새로 센다.
+- 버튼이 바쁜 시간은 길어야 약 10 + 30 + 90초다. 어느 경우든 버튼은 "디코드"로 돌아온다.
+- 90초인 이유: 서버가 가장 늦게 답하는 경우가 약 70초다. Claude 두 번(각각 25초에서 끊긴다), Workers AI 두 번(지금까지 가장 길게 약 9.5초, 자체 제한 없음), D1, Turnstile 확인(5초 제한)을 더한 값이다. 60초로 두면 Claude 장애 때 막 답하려는 보조 모델을 끊을 수 있다. 이 값들이 바뀌면 `app.ts`의 `DECODE_TIMEOUT_MS`를 다시 계산한다.
+- 광고 차단기와 느린 와이파이: 새 문장이 `turnstile_failed`로 막혔는데 Turnstile 스크립트가 없으면, 지금 불러오기가 오류로 실패했을 때는 `TURNSTILE_BLOCKED`("…광고 차단기나 추적 방지 기능이 막고 있을 수 있어요…"), 아직 불러오는 중일 때는 `TURNSTILE_SLOW`를 보여 준다. 어느 쪽인지는 지금 불러오기만 보고 정한다. 예: 첫 불러오기가 차단기에 막혀 실패했고, 차단기를 끈 뒤 다시 불러오기가 10초를 넘기면 차단기 문구가 아니라 와이파이 문구가 나온다.
+
+### 오류 문구
+
+서버 코드마다 화면 문구가 하나씩 있다(`page-rules.ts`의 `ERRORS`). 서버(`worker/http.ts`)에 새 코드를 더하면 문구를 넣을 때까지 타입 검사가 실패한다. 2026-10-22에 더한 것:
+
+| 코드 | 언제 | 문구 |
+| --- | --- | --- |
+| `forbidden_origin` | 403 JSON. 정식 도메인을 붙이면서 `ALLOWED_ORIGINS`를 빠뜨리면 방문자가 이것을 본다 | 이 주소에서는 지금 디코드할 수 없어요. 사이트 설정 문제라 다시 시도해도 같아요. |
+| `internal` | 500(JSON이든 아니든) | 서버에서 오류가 났어요. 잠시 뒤에도 같으면 서버 쪽을 고쳐야 하는 문제예요. |
+| `http_429` | 코드 없는 429(예: WAF 규칙의 HTML 페이지). JSON `daily_limit`은 자기 문구를 쓴다 | 요청이 너무 잦아요. 1분쯤 기다렸다가 다시 시도해 주세요. |
+| `http_4xx` | 그 밖의 4xx(HTML 403·404, `invalid_json`, `payload_too_large` 등) | 요청을 처리하지 못했어요. 페이지를 새로 고친 뒤 다시 시도해 주세요. |
+| `http_5xx` | 501 이상(Cloudflare의 HTML 502·520·522·524, Worker 예외 페이지) | 서버가 응답하지 않았어요. 잠시 후 다시 시도해 주세요. |
+| `bad_response` | 2xx·3xx인데 번역이 없음(예: 와이파이 로그인 화면이 200 HTML로 답함) | 응답을 읽지 못했어요. 와이파이 로그인 화면이 떠 있지 않은지 확인하고 다시 시도해 주세요. |
+| `timeout` | 90초 안에 답을 다 받지 못함 | 응답이 너무 오래 걸렸어요. 잠시 후 다시 시도해 주세요. 이미 번역된 표현은 계속 볼 수 있어요. |
+| `TURNSTILE_SLOW` | 새 문장이 `turnstile_failed`이고 Turnstile 스크립트가 10초가 지나도 오지 않음(오류는 아님) | 사람 확인 도구(Cloudflare Turnstile)가 응답하지 않아요. 회사·학교 와이파이가 막고 있을 수 있어요. 휴대폰 데이터 같은 다른 네트워크에서 다시 시도해 주세요. |
+
+- `network`("인터넷 연결을 확인하고 다시 시도해 주세요.")는 예전과 같다. 이제 본문을 읽다가 연결이 끊겨도 이것이다.
+- "문제가 생겼어요. 잠시 후 다시 시도해 주세요."는 이제 화면 스크립트의 예상하지 못한 오류에만 나온다.
+- 응답 본문은 먼저 글자로 읽고(`res.text()`) 그다음 `JSON.parse`로 푼다. 읽기가 실패하면 연결 문제(또는 시간 초과)이고, 풀기가 실패하면 JSON이 아닌 본문이라 상태로 문구를 고른다. `res.json()`은 Safari(아이폰)에서 JSON이 아닌 본문도 `DOMException`으로 실패해서 연결 문제와 구분하지 못한다. 글자로 먼저 읽으므로 Safari에서도 상태별 문구가 나온다.
+
+### 그 밖
+
+- Enter로 보내기는 iOS 15(아이폰 7 이하)에서도 된다. 그 Safari에는 `requestSubmit`이 없어서 버튼 `click()`으로 보낸다. 한글을 조합하는 중의 Enter는 예전처럼 보내지 않는다.
+- 화면 스크립트에는 정규식 lookbehind를 쓰지 않는다([CI/CD](#cicd)의 화면 스크립트 검사).
+
+### 화면의 알려진 한계
+
+- 화면이 90초에서 끊은 요청은 서버에서도 멈출 수 있다. 그러면 그 사람의 일일 제한 1회가 쓰인 채로 남을 수 있고, 이미 시작한 Claude 호출(약 $0.001)은 과금되고 Claude 자리도 쓴다. 서버의 최악이 약 70초라 드물다.
+- 휴대폰에서 디코드 중에 다른 앱이나 다른 탭으로 갔다 오면 타이머가 밀릴 수 있다. 그래서 서버는 답을 냈는데 시간 초과 문구가 나올 수 있다. 다시 누르면 대개 캐시 적중으로 바로 나온다.
+- 느린 3G에서는 첫 디코드 때 Turnstile 스크립트가 10초 안에 오지 않아 토큰 없이 갈 수 있다. 새 문장이면 `TURNSTILE_SLOW` 문구가 나온다.
+- `model_busy`의 `retry-after`는 아직 읽지 않는다("N초 뒤 다시" 안내는 나중에).
+
 ## 개인정보와 남용 방지
 
 - IP는 원문을 저장하지 않는다. 한 사람은 IPv4 주소, 또는 IPv6 주소의 앞 64비트(`/64`)로 본다. 이 값은 HMAC 안에만 들어간다.
@@ -200,6 +262,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - `DAILY_LIMIT`나 주 모델의 상한을 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 지금은 Claude가 주 모델이라 `PAID_DAILY_LIMIT`가 그 상한이다. `PAID_DAILY_LIMIT`를 비우거나 숫자가 아닌 값을 넣어도 `0`으로 읽어서 멈춘다. `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 보조(Workers AI)만 꺼진다. 캐시 적중과 인기 목록은 계속 나간다. 번역은 계속하고 Claude 비용만 멈추려면 `MODEL_PROVIDER`를 `workers-ai`로 바꾼다([모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)). 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 그렇게 두려면 `wrangler.jsonc`도 고친다.
 - 집계는 Turnstile을 통과한 요청만 하고 한 사람이 한 표현을 하루 1번만 올리므로, 스크립트나 반복 입력으로 목록을 밀어 올리기 어렵다. `caution`이 붙은 문장과 연락처처럼 보이는 문장은 집계하지 않는다.
 - Turnstile 토큰은 Cloudflare 검증(siteverify) 통과만으로 받지 않는다. `ALLOWED_ORIGINS`의 호스트 이름에서 풀었고 페이지의 `decode` 동작으로 받은 토큰이어야 한다(실패 이유 `hostname_mismatch`, `action_mismatch`). 사이트 키는 공개값이라 다른 페이지에서도 위젯을 띄울 수 있기 때문이다. 로컬의 테스트 비밀 키는 이 확인을 건너뛴다.
+- siteverify는 5초 안에 답해야 한다(`SITEVERIFY_TIMEOUT_MS`, 응답 본문 읽기까지). 넘으면 막는 쪽으로 판단한다(실패 이유 `siteverify_timeout`). 멈춘 Cloudflare 쪽이 요청을 붙잡아 두지 못하게 하려는 것이다. 새 문장은 `403 turnstile_failed`이고, 캐시 적중은 답은 나가지만 세지 않는다. 이 확인은 1인 일일 제한과 모델 자리보다 먼저라서, 시간 초과는 누구의 횟수도 쓰지 않는다. `siteverify_timeout`은 siteverify가 늦었다는 뜻이고, 방문자의 토큰이 만료·재사용됐다는 siteverify 코드 `timeout-or-duplicate`와는 다르다.
 - 요청 본문은 8KB까지만 읽는다(`413 payload_too_large`).
 - 정적 페이지는 엄격한 CSP를 쓴다(`public/_headers`). 인라인 스크립트와 스타일이 없어서 `'unsafe-inline'`이 필요 없다. 외부 출처는 Turnstile(`challenges.cloudflare.com`) 하나뿐이고, 입력창에 처음 포커스할 때 불러온다.
 
@@ -227,8 +290,15 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 소유자 결정(2026-10-22): 새 문장은 Claude Haiku 5.5(`MODEL_PROVIDER=anthropic`)가 먼저 번역하고, Claude가 답하지 못할 때만 무료 모델 Workers AI Gemma(`MODEL_FALLBACK=workers-ai`)가 대신한다. 2026-10-19부터 이번 전환까지는 반대였다. 무료 모델이 먼저 하고, 무료 쪽이 답하지 못한 요청만 Claude가 하루 100회까지 맡았다. 순서는 변수 두 개로 정하므로 코드를 고치지 않고 바꿀 수 있다.
 
 - 상한은 모델별로 센다. 어느 쪽이 먼저든 Claude 호출은 `paid_daily`에 쌓이고 `PAID_DAILY_LIMIT`(400, 한국 날짜)로 묶인다. Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜)로 묶인다. 재시도도 1회로 센다.
-- 부르기 전에 그 모델의 상한에서 1회를 먼저 잡는다(원자적 증가라 동시 요청이 와도 넘지 않는다). 주 모델(`MODEL_PROVIDER`)을 부르고, 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다. 주 모델이 답하지 못하면 보조 모델(`MODEL_FALLBACK`)을 1회 부르고, 보조 상한에 자리가 남으면 재시도도 1회 한다.
-- 키·크레딧·권한·모델 이름 문제로 요청 자체가 거절된 `config` 실패(408·409·429를 뺀 4xx)는 다시 불러도 같으므로 재시도하지 않는다. 결과 검증은 두 모델이 같다.
+- 부르기 전에 그 모델의 상한에서 1회를 먼저 잡는다(원자적 증가라 동시 요청이 와도 넘지 않는다). 주 모델(`MODEL_PROVIDER`)을 부르고, 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다(재시도하지 않는 경우는 아래). 주 모델이 답하지 못하면 보조 모델(`MODEL_FALLBACK`)을 1회 부르고, 보조 상한에 자리가 남으면 재시도도 1회 한다.
+- 재시도 규칙(2026-10-22). 다시 불러도 같은 결과가 나올 때는 재시도하지 않는다. 결과 검증은 두 모델이 같다.
+  - Claude 429(속도 제한): 재시도하지 않고 바로 보조 모델을 부른다. Claude 자리는 1회만 쓴다. 바로 다시 부르면 거의 또 429라서 자리만 하나 더 쓰기 때문이다(예전에는 재시도해서 2회를 썼다). Workers AI가 먼저이고 Claude가 보조일 때도 Claude 429는 재시도하지 않는다.
+  - Claude 거절(`stop_reason: "refusal"`): 같은 답이 다시 나오므로 재시도하지 않는다. Claude 호출 1회, 자리 1회이고, 보조 모델이 답한다(`fallback: "paid_failed"`). 거절도 요금이 나가므로 그 사람의 일일 제한 1회는 돌려주지 않는다.
+  - Claude 출력이 `max_tokens`(2048)에서 잘림: 1회 재시도한다. 재시도에는 "답이 길이 제한에서 잘렸으니 설명을 한 문장씩으로 줄이고 JSON을 끝까지 내라"는 메모(영어)를 붙인다. 메모 없이 다시 부르면 같은 요청이라 또 잘리기 쉽다. 두 번째도 잘리면 보통 실패와 같다(보조 모델이 답하고, 보조가 없으면 `decode_failed`).
+  - Workers AI `3040`·429(용량 부족·속도 제한): 예전처럼 1회 재시도한다. 빈 응답도 예전처럼 재시도한다.
+  - Anthropic 408·409·5xx·529·시간 초과(25초): 1회 재시도한다.
+  - `config`: 408·409·429를 뺀 4xx. 키·크레딧·권한·모델 이름 문제로 요청 자체가 거절된 것이라, 다시 불러도 같으므로 재시도하지 않는다.
+  - Workers AI 무료 할당 소진(`4006`): 재시도하지 않는다.
 - `MODEL_FALLBACK`이 비었거나, 모르는 값이거나, 주 모델과 같으면 보조 모델이 없다.
 - 예전 순서(무료 먼저, Claude 보충)로 되돌리기: `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=anthropic`, `PAID_DAILY_LIMIT=100`.
 - 번역은 계속하고 Claude 비용만 멈추기: 대시보드(Worker → Settings → Variables and Secrets)에서 `MODEL_PROVIDER`만 `workers-ai`로 바꾼다. 그러면 `MODEL_FALLBACK`(`workers-ai`)이 주 모델과 같아져 보조가 없어지고, Claude를 부르지 않는다. `PAID_DAILY_LIMIT`를 `0`으로 두면 지금은 그 값이 주 모델의 상한이라 새 번역이 모두 멈춘다(`new_decodes_paused`). 대시보드 값은 바로 적용되지만 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로, 계속 그렇게 두려면 `wrangler.jsonc`도 고친다.
@@ -239,7 +309,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 | --- | --- |
 | `paid_cap`, `free_cap` | 주 모델의 상한이 이미 찼을 때, 또는 첫 시도가 실패했는데 상한 때문에 재시도할 자리가 없을 때 |
 | `free_quota` | Workers AI가 주 모델이고, 무료 할당을 다 썼다고 답할 때(`4006`) |
-| `paid_failed`, `free_failed` | 주 모델이 두 번 다 실패할 때(검증 실패, 오류, 속도 제한), 요청이 거절됐을 때(`config`, 재시도 없음), Claude가 주 모델인데 `ANTHROPIC_API_KEY`가 없을 때 |
+| `paid_failed`, `free_failed` | 주 모델이 두 번 다 실패할 때(검증 실패, 오류, 출력 잘림, Workers AI의 속도 제한), Claude가 429나 거절로 한 번에 끝났을 때(재시도 없음), 요청이 거절됐을 때(`config`, 재시도 없음), Claude가 주 모델인데 `ANTHROPIC_API_KEY`가 없을 때, 재시도 자리를 D1에 잡지 못했을 때(`reserve_error`) |
 
 - 키가 없을 때: Claude가 주 모델인데 `ANTHROPIC_API_KEY`가 없으면 Claude를 부르지 않는다. `model_skipped` 줄(`provider: "anthropic"`, `reason: "no_key"`, 한국어 `msg`)을 남기고 보조 모델이 답한다.
 - 보조 모델을 부르지 않았을 때: `decode` 줄에 보조 모델 쪽 이름(`free` = Workers AI, `paid` = Claude)으로 이유가 찍힌다. `off`(보조 없음), `no_key`(Claude가 보조인데 키 없음), `limit_0`(보조 상한이 `0`), `daily_cap`(보조 상한도 참). 예: 지금 순서에서 두 상한이 모두 찼으면 `"rejected":"daily_cap","free":"daily_cap"`이다.
@@ -250,6 +320,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - 캐시: 어느 모델의 답이든 같은 KV 캐시에 30일 저장되고, 캐시 항목의 `provider`·`model`에 실제로 답한 모델이 남는다. 캐시 키에는 모델 이름이 없다. 그래서 프롬프트 v6을 배포한 2026-10-22 10:49(한국 시간)부터 이번 전환까지 무료 모델이 저장한 답은 최대 30일 동안 그대로 나간다. 다만 Claude가 먼저일 때 보조 무료 모델이 대신 낸 답은 저장하지 않는다(`decode` 줄에 `stored: false`). 같은 문장이 다시 오면 그때 Claude가 답할 수 있고, KV 무료 쓰기(UTC 하루 1,000회)도 아낀다. UTC 하루에는 한국 날짜 이틀의 Claude 상한(400 + 400)이 걸치기 때문에, 보조 답까지 저장하면 1,000회를 넘을 수 있다. Workers AI가 먼저일 때 보조(Claude)가 낸 답은 그대로 저장한다. 캐시 적중은 어느 모델도 부르지 않는다. 1인 일일 제한과 표현 집계는 어느 모델이 답했든 똑같이 센다.
 - 매시 Cron이 `usage` 줄 하나를 남긴다. `free`는 `ai_daily`(Workers AI 호출)의 어제·오늘(UTC 날짜), `paid`는 `paid_daily`(Claude 호출)의 어제·오늘(한국 날짜) 호출 수다. 어느 순서든 뜻이 같다. 예: `{"event":"usage","free":{"2026-10-22":3,"2026-10-23":0},"paid":{"2026-10-22":120,"2026-10-23":8}}`
 - 오늘 호출이 상한의 80% 이상이면 같은 정각에 `usage_warning` 줄이 상한마다 하나씩 찍힌다(하루가 바뀔 때까지 매시). Workers AI 상한(`kind: "free"`)은 UTC 날짜(한국 시간 09:00에 초기화), Claude 상한(`kind: "paid"`)은 한국 날짜로 센다. 예: `{"event":"usage_warning","kind":"paid","n":320,"cap":400,"msg":"오늘(한국 날짜) 유료 모델 호출이 하루 상한의 80% 이상이에요 (320/400). 자정에 초기화돼요."}`
+- Claude가 주 모델인데 Gemma 호출이 오늘(UTC 날짜) 3번 이상이면 같은 정각에 `fallback_warning` 줄도 찍힌다. 뜻과 한계는 [로그](#로그)에 있다.
 
 비용(2026-10-22 실측: 43문장 평가 세트, 프롬프트 v6, 로컬, 프롬프트 캐시를 읽은 호출):
 
@@ -266,7 +337,18 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 
 - 어디서 보나: Cloudflare 대시보드 → Workers → `zalpha-decoder-web` → Observability(Logs) 탭. 무료 플랜은 최근 3일치를 보관한다. 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
 - 형식: 이벤트마다 JSON 한 줄이다. 이벤트 이름과 항목 이름은 영어로 둔다(대시보드에서 이 이름으로 검색한다). 주요 이벤트: `decode`, `model_call`, `count`, `usage`, `cleanup`, `popular_rebuilt`.
-- 소유자가 봐야 하는 줄에는 한국어 설명 `msg`가 붙는다: `unhandled`, `storage_limit`, `count_error`, `store_error`, `cleanup_error`, `usage_error`, `popular_error`, `usage_warning`, Claude가 주 모델인데 키가 없어 건너뛴 `model_skipped`, 키·크레딧·권한·모델 문제로 거절됐거나(`error: "config"`) 무료 할당이 바닥난(`error: "quota"`) `model_call`, 그리고 Claude가 장애·과부하·시간 초과·요청 과다로 답하지 않은 `model_call`(`provider: "anthropic"`, `error: "unavailable"` 또는 `"rate_limited"`)이다. 마지막 줄은 대개 Anthropic 쪽 사정이라 고칠 것이 없고, 그동안 보조 모델이 대신 답한다. 대시보드에서 `msg`가 있는 줄만 거르면 살펴볼 줄이 모인다.
+- 소유자가 봐야 하는 줄에는 한국어 설명 `msg`가 붙는다: `unhandled`, `storage_limit`, `count_error`, `store_error`, `reserve_error`, `decode_error`, `cleanup_error`, `usage_error`, `popular_error`, `usage_warning`, `fallback_warning`, Claude가 주 모델인데 키가 없어 건너뛴 `model_skipped`, 키·크레딧·권한·모델 문제로 거절됐거나(`error: "config"`) 무료 할당이 바닥난(`error: "quota"`) `model_call`, Claude가 장애·과부하·시간 초과·요청 과다로 답하지 않은 `model_call`(`provider: "anthropic"`, `error: "unavailable"` 또는 `"rate_limited"`), Turnstile 확인이 서버 쪽 이유로 실패한 `decode` 줄(`rejected: "turnstile"`)과 `count` 줄(캐시 적중인데 세지 않음), `ALLOWED_ORIGINS`에 없는 주소에서 와서 막은 `decode` 줄(`rejected: "forbidden_origin"`)이다. Claude가 답하지 않은 `model_call`은 대개 Anthropic 쪽 사정이라 고칠 것이 없고, 그동안 보조 모델이 대신 답한다. 대시보드에서 `msg`가 있는 줄만 거르면 살펴볼 줄이 모인다.
+- `reserve_error`: 재시도 자리(`ai_daily`나 `paid_daily`)를 D1에 잡다가 오류가 나서 재시도를 건너뛰었다. 모델 장애가 아니라 D1 오류다. 그 모델의 차례는 장애처럼 끝나고(`decode`의 `failed: "unavailable"`), 보조 모델이 있으면 보조가 답하고 없으면 `model_unavailable`이다. 첫 시도가 요금이 나간 쓸 수 없는 답이었으면 그 사람의 1회는 돌려주지 않는다(예전에는 늘 돌려줬다). 항목은 `provider`, `model`, `attempt`(2), `message`(300자까지), 보조 차례면 `fallback`. D1 하루 한도에 닿은 것은 예전처럼 `storage_limit`이다.
+- `decode_error`: 모델 차례에서 예상하지 못한 오류가 났다. 코드 문제일 수 있다. 모델 장애로 처리하고 보조 모델이 있으면 보조가 답한다. 항목은 `provider`, `model`, `message`. `reserve_error`와 `decode_error`는 평소에는 하나도 없어야 한다.
+- Turnstile 서버 쪽 이유의 `msg`는 세 가지다. 비밀 키가 없을 때(`no_secret`, `missing-input-secret`), 틀렸을 때(`invalid-input-secret`), Cloudflare 확인 서버가 제대로 답하지 않았을 때(`network`, `siteverify_timeout`, `http_5xx`, `internal-error`). 문구는 모두 "그동안 새 문장은 모두 막히고, 캐시된 문장은 나가지만 집계되지 않아요."로 끝난다. 방문자 자신의 실패(`missing`, `timeout-or-duplicate`, `invalid-input-response`, `hostname_mismatch`, `action_mismatch`, `rejected`, `http_4xx`)에는 `msg`가 없다. 문제가 이어지는 동안은 요청마다 한 줄씩 찍힌다. 예: `{"event":"count","cache":"hit","counted":0,"turnstile":"siteverify_timeout","msg":"Cloudflare Turnstile 확인 서버가 제대로 답하지 않았어요(연결 실패·서버 오류·5초 시간 초과). …"}`
+- `forbidden_origin`: 예: `{"event":"decode","rejected":"forbidden_origin","origin":"example.com","msg":"ALLOWED_ORIGINS에 없는 주소에서 온 디코드 요청을 막았어요(403). …"}`. `origin`은 호스트 이름만 남긴다(포트·경로·계정 정보는 버린다). 브라우저의 불투명 출처는 `"null"`, 주소 꼴이 아니면 `"invalid"`다. 본문을 읽기 전에 막으므로 `key`와 `direction`은 없다. 다른 사이트나 스크립트가 API를 부르면 이 줄이 늘 수 있다. 우리 주소가 보이면 `ALLOWED_ORIGINS`에 빠진 것이다.
+- `fallback_warning`(매시 Cron, `usage` 줄 다음): Claude가 주 모델인데 오늘(UTC 날짜) Workers AI 호출이 3번 이상이면 정각마다 찍힌다. 이때 Workers AI는 Claude가 답하지 못한 요청만 맡으므로, 이 수는 Claude 대신 부른 Gemma 호출 수다. 항목은 `n`(오늘 UTC 날짜 Workers AI 호출), `paid`(오늘 한국 날짜 Claude 호출), `cap`(`PAID_DAILY_LIMIT`)이고, 한국 시간 00:00~09:00에는 `paid_yesterday`(어제 한국 날짜 Claude 호출)도 붙는다. `usage` 줄이 읽은 값을 그대로 써서 D1을 더 읽지 않는다. `msg`는 세 가지다.
+  - 오늘 Claude 상한이 찼으면: "Claude 하루 상한이 차서(400/400) 보조 모델(Gemma)이 대신 답하고 있어요. …"
+  - 한국 시간 00:00~09:00에 어제 상한이 찼으면: "어제(한국 날짜) Claude 하루 상한이 찼어요(400/400). …" Claude가 고장 난 것이 아니라, 어젯밤 찬 상한 때문에 Gemma가 답한 호출이 `n`에 섞여 있다는 뜻이다. 예: 10-23 23:30에 Claude 상한이 차서 자정까지 Gemma가 5번 답했다. 10-24 01:00에는 `paid`가 새 날짜라 작지만 `n`(UTC 10-23)에는 그 5번이 들어 있으므로 이 문구가 나오고, 09:00까지 이어진다.
+  - 그 밖: "오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 N번 불렀어요. …" 그 시각의 `model_call`·`model_skipped` 줄을 본다. `error`가 `config`면 키·크레딧·실행 지역 문제, `unavailable`·`rate_limited`면 Anthropic 쪽 장애나 요청 과다다. 예: `{"event":"fallback_warning","n":3,"paid":10,"cap":400,"msg":"오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 3번 불렀어요. …"}`
+  - 한계: 요청이 아니라 호출을 센다(재시도 포함. 실패한 디코드 하나가 Gemma 2번일 수 있다). UTC 하루 합계라서 그날 Claude가 회복된 뒤에도 한국 시간 09:00까지 계속 찍힌다. 그 UTC 날짜에 `MODEL_PROVIDER`가 한동안 `workers-ai`였으면 그때 주 모델로 부른 Gemma도 세어서 잘못 울린다. 예: 2026-10-22 10:49~11:46(한국 시간)에는 Gemma가 주 모델이었다. 그래서 이 버전을 2026-10-23 09:00(한국 시간) 전에 배포하면, 그 UTC 날짜의 `ai_daily`가 3 이상인 한 09:00까지 매시 잘못된 경고가 찍힌다. `MODEL_FALLBACK`이 비어 있으면 Gemma를 부르지 않으므로 이 줄은 찍히지 않는다. 그때는 Claude 문제를 `model_call` 줄로 직접 본다.
+  - `MODEL_PROVIDER`에 모르는 값이 들어가면 이 단계가 `usage_error`("Unknown MODEL_PROVIDER: …")로 끝난다(`usage`·`usage_warning` 줄 다음).
+- `model_call`의 항목(2026-10-22 추가): `retry_after`는 Claude 429가 기다릴 초를 주었을 때만 붙는다. 거절·잘림으로 끝난 Claude 호출(`error: "bad_reply"`)도 요금이 나가므로 토큰 수(`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`)를 남긴다. `DEBUG_META=1`이면 같은 토큰이 응답의 `meta.primary.usage`(재시도가 성공했으면 `meta.usage`)에도 들어간다.
 - 알림은 오지 않는다. 대시보드에서 직접 본다(알림은 [후속 작업](docs/FOLLOW-UP.md)의 모니터링 항목).
 
 ## 실측: Workers AI 무료 쿼터로 하루 몇 건인가
@@ -485,7 +567,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 - Claude로 돌려 보기(호출마다 과금되므로 먼저 소유자에게 묻는다): `.dev.vars`에 `ANTHROPIC_API_KEY`를 넣고 `npx wrangler dev --var MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:<호출 수>`로 띄운다. 모델을 고르려면 `--var ANTHROPIC_MODEL:<모델 id>`를 더한다. `--var`가 `.dev.vars`보다 우선한다(2026-10-22 확인). `npx wrangler dev`는 사이트를 빌드하지 않으므로 `dist/`가 없으면 `npm run dev`를 한 번 먼저 띄운다.
 - 모델끼리 비교할 때는 모델마다 `--persist-to <새 폴더>`를 붙여 로컬 저장소를 따로 쓴다. 캐시 키에 모델 이름이 없어서, 같은 저장소면 앞 모델의 답이 캐시에서 나온다. 새 폴더에는 먼저 마이그레이션을 적용한다: `npx wrangler d1 migrations apply zalpha-decoder --local --persist-to <폴더>`.
 - 테스트는 `.dev.vars`와 상관없이 Workers AI 먼저, 보조 없음, 키 빈 값으로 돈다(`vitest.config.ts`). Claude 쪽 테스트도 가짜 모델만 쓴다.
-- 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`.
+- 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드 → 화면 스크립트 검사): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`. `npm run dev`(`astro build && wrangler dev`)는 화면 스크립트 검사를 하지 않는다.
 - 번역 평가 세트 실행: `npm run samples`. 쓰는 법과 옵션은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다. 한 번에 무료 할당의 약 10%를 쓰므로, 돌리기 전에 소유자에게 알린다. Claude로 돌리면 과금되므로 먼저 묻는다.
 - Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`. 기본 빌드는 검색 노출을 막아 두어서 SEO 점수가 낮게 나온다(의도한 것). SEO까지 보려면 `PUBLIC_ALLOW_INDEXING=true npm run dev`로 빌드한다.
 
@@ -525,7 +607,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 `main`에 push하면 Cloudflare Workers Builds가 검사하고 배포한다. 별도의 CI(GitHub Actions)는 두지 않는다.
 
 1. 의존성 설치 (Workers Builds가 자동으로 `npm ci`)
-2. `npm run check`: Worker 타입 검사 → Worker 테스트 → 사이트 키 확인 → `astro check` + 사이트 빌드
+2. `npm run check`: Worker 타입 검사 → Worker 테스트 → 사이트 키 확인 → `astro check` + 사이트 빌드 → 화면 스크립트 검사
 3. 2번이 통과할 때만 아직 적용하지 않은 D1 마이그레이션을 원격에 적용하고(`npx wrangler d1 migrations apply zalpha-decoder --remote`), 그것도 성공하면 `npx wrangler deploy`
 
 검사나 마이그레이션 적용이 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
@@ -533,6 +615,13 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run check`
 
 사이트 키 확인(`scripts/check-build-env.mjs`): 배포용 빌드, 즉 Workers Builds(`WORKERS_CI=1`)와 `npm run deploy`(`REQUIRE_REAL_SITE_KEY=1`)에서는 `PUBLIC_TURNSTILE_SITE_KEY`가 비어 있거나 Cloudflare 테스트 키면 빌드를 멈춘다. 그대로 배포되면 페이지가 테스트 키를 쓰고, 그 토큰은 실제 비밀 키 검증에서 모두 떨어져 새 디코드가 전부 `turnstile_failed`가 되기 때문이다. 키는 Astro 빌드와 같은 순서로 찾는다(환경 변수 → `.env.production.local` → `.env.production` → `.env.local` → `.env`). 빌드 로그에 `PUBLIC_TURNSTILE_SITE_KEY: 실제 키 확인됨`이 찍히면 통과다. 그 밖의 로컬 빌드(`npm run dev`, `npm run check`)는 어떤 키를 쓰는지만 알려 준다.
+
+화면 스크립트 검사(`scripts/check-page-bundle.mjs`, 2026-10-22): `npm run build`의 마지막 단계라서 `npm run check`, `npm run deploy`, Workers Builds가 모두 돌린다. `dist/`의 모든 `.js`·`.mjs`에 정규식 lookbehind(`(?<=`, `(?<!`)가 있으면 빌드를 멈춘다. 이름 붙은 그룹(`(?<name>`)과 lookahead는 괜찮다.
+
+- 이유: 화면 스크립트가 방향 감지 때문에 `worker/text.ts`를 가져오므로, 그 파일의 맨 위 정규식(연락처 패턴 등)이 방문자 브라우저에서 페이지를 열 때마다 만들어진다. iOS 16.4보다 오래된 Safari(iOS 15에 머무는 아이폰 7 이하)는 lookbehind를 읽지 못해서, 번들에 하나만 있어도 화면 스크립트 전체가 멈추고 디코드 버튼이 듣지 않는다. `normalizeInput`에는 lookbehind가 있지만 화면이 가져가지 않아서 괜찮다.
+- 통과하면 빌드 로그 끝에 `화면 스크립트 lookbehind 검사: 통과 (N개 파일)`이 찍힌다(지금은 `_astro` 번들과 `theme.js`, 2개).
+- 걸리면 "빌드 중단: 화면 스크립트에 정규식 lookbehind((?<= 또는 (?<!)가 있어요. …"와 함께 파일과 코드 조각을 줄마다 찍는다. `dist/`가 없거나 `dist/_astro`에 화면 스크립트가 없어도 멈춘다(검사할 파일 0개로 통과하지 않게).
+- `worker/text.ts`에 새 정규식을 더할 때 lookbehind가 필요하면, 화면이 쓰지 않는 함수 안에 리터럴로 둔다. 화면 번들에 들어가면 이 검사가 잡는다.
 
 ### 되돌리기와 복구
 
@@ -659,12 +748,24 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 - 정각이 지나면 `/api/popular`의 `generated_at`이 바뀌고, 같은 정각에 `cleanup`과 `popular_rebuilt` 로그가 찍히는지 본다.
 - 같은 정각에 `usage` 줄(어제·오늘 Workers AI·Claude 호출 수)이 찍히는지 본다.
 - 새 문장의 `decode` 줄에 `provider: "anthropic"`이 찍히고 `fallback`이 없는지 본다. `model_skipped` 줄이 있으면 키가 없는 것이다. `provider: "workers-ai"`와 `fallback: "paid_failed"`가 계속 보이면 그 앞의 Claude `model_call` 줄의 `error`를 본다. `error: "config"`(msg "AI 요청이 거절됐어요…")면 키·크레딧 문제이고, `error: "unavailable"`이나 `"rate_limited"`(msg "Claude가 응답하지 않았어요…")면 Anthropic 장애·과부하라 기다리면 된다. D1만 볼 때는, Claude를 부르기 전에 `paid_daily`에 1을 먼저 더하므로 키가 틀려도 행이 생긴다는 점에 주의한다.
+- Claude 429나 거절은 일부러 만들 수 없으니, 생겼을 때 본다. Claude `model_call`이 `error: "rate_limited"`(`attempt` 1만, `retry_after`가 붙을 수 있다)이거나 `error: "bad_reply"`·`message: "refusal"`(토큰 수가 붙는다)이고, 바로 다음에 Workers AI `model_call`(`fallback: "paid_failed"`)이 와야 한다. Claude의 `attempt` 2는 없어야 한다.
+- 돈이 들지 않는 짧은 확인(2026-10-22 묶음):
+  1. `npx wrangler tail zalpha-decoder-web`를 켜고, 이미 캐시된 문장을 디코드한다. `decode` 줄은 `cache: "hit"`이고 `msg`가 없고, `count` 줄은 `turnstile: "ok"`이고 `msg`가 없어야 한다. 모델을 부르지 않으므로 배포가 살아 있는지만 공짜로 본다.
+  2. 다른 출처를 흉내 낸 요청이 막히는지 본다. `{"error":{"code":"forbidden_origin",…}}`가 오고, tail에 `origin: "example.com"`과 `msg`가 있는 `decode` 줄이 찍혀야 한다. Turnstile·캐시·모델보다 먼저 막으므로 아무것도 쓰지 않는다.
+
+     ```bash
+     curl -s -X POST https://zalpha-decoder-web.hs827.workers.dev/api/decode \
+       -H 'origin: https://example.com' -H 'content-type: application/json' -d '{"text":"no cap"}'
+     ```
+
+  3. 휴대폰에서 `???`를 넣는다. 문장부호 안내가 바로 나오고 버튼이 "확인 중…"으로 바뀌지 않아야 하며, tail에 `/api/decode` 줄이 없어야 한다. 캐시된 문장은 예전처럼 나와야 한다.
+- 그 밖에 Workers Builds 로그 끝에 `화면 스크립트 lookbehind 검사: 통과`가 있는지, Workers Logs에서 `reserve_error`·`decode_error`를 찾으면 아무것도 없는지 본다. siteverify 시간 초과와 비밀 키 문구는 단위 테스트로만 확인한다. 확인하려고 운영 비밀 키를 망가뜨리지 않는다.
 - 페이지에 `noindex` 메타가 있는지 본다(링크 공유 베타 동안).
 - 배포 주소에 Lighthouse 모바일을 다시 돌린다. 검색 노출을 막아 둔 동안 SEO 점수가 낮은 것은 의도한 것이다.
 
 ### 정식 도메인을 붙일 때
 
-`wrangler.jsonc`에 `"routes": [{ "pattern": "<도메인>", "custom_domain": true }]`를 추가한다. 그리고 `ALLOWED_ORIGINS`, Turnstile 호스트 이름, Build variables의 `SITE_URL`에 도메인을 넣고 다시 배포한다.
+`wrangler.jsonc`에 `"routes": [{ "pattern": "<도메인>", "custom_domain": true }]`를 추가한다. 그리고 `ALLOWED_ORIGINS`, Turnstile 호스트 이름, Build variables의 `SITE_URL`에 도메인을 넣고 다시 배포한다. `ALLOWED_ORIGINS`를 빠뜨리면 새 도메인에서는 캐시 적중까지 모든 디코드가 `403 forbidden_origin`이 되고, 방문자는 "이 주소에서는 지금 디코드할 수 없어요…"를 본다. 그때 로그의 `decode` 줄(`rejected: "forbidden_origin"`)에 새 도메인의 호스트 이름이 찍힌다.
 
 ## 1단계 완료 기준
 
@@ -684,6 +785,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 - 집계 단위가 모델이 뽑은 `terms`라서, 모델이 표현을 뽑지 않은 문장(예: 샘플 20번)은 집계에 들어가지 않는다. 모델이 같은 표현을 다르게 잘라 내면(`it's giving`과 `giving`) 따로 센다.
 - 같은 IP를 여러 사람이 쓰면(회사·학교 망, 통신사의 공유 IP) 한 사람으로 센다. 표현은 그날 1번만 올라가고, 일일 제한 30회도 함께 쓴다.
 - 연락처처럼 보이는 입력은 결과만 보여 주고, 번역 캐시(KV)와 인기 집계에 모두 남기지 않는다(소유자 결정 2026-10-19). 그래서 같은 입력을 다시 넣으면 매번 모델을 부른다.
+- 화면의 시간 제한에서 오는 한계(90초에서 끊긴 요청도 과금될 수 있음 등)는 [화면의 알려진 한계](#화면의-알려진-한계)에 있다.
 
 ## 2단계 메모 (지금 안 함)
 
