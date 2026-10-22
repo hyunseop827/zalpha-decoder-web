@@ -11,9 +11,12 @@
 //   npm run samples -- --compare samples/v5.json --out samples/v6.json   # also print before → after
 //   npm run samples -- --base https://<deployed-host> --token <turnstile token>
 //
-// Every new sentence is a model call on the account's free Workers AI allocation, local runs
-// included. Results are cached under the prompt version, so after changing the prompt, bump
-// PROMPT_VERSION (worker/decode.ts) or a run just reads the old replies back (x-cache HIT).
+// Every new sentence is a model call: on the account's free Workers AI allocation, local runs
+// included, or a billed Claude call when the dev server runs with MODEL_PROVIDER=anthropic (it
+// needs ANTHROPIC_API_KEY in .dev.vars; ask the owner first). Results are cached under the prompt
+// version, so after changing the prompt, bump PROMPT_VERSION (worker/decode.ts) or a run just reads
+// the old replies back (x-cache HIT). Comparing models needs a fresh local store per model
+// (`wrangler dev --persist-to <dir>`), since the cache key doesn't name the model.
 
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -47,6 +50,7 @@ const STOP_CODES = new Set([
   "new_decodes_paused",
   "daily_limit",
   "turnstile_failed",
+  "model_unavailable",
   "storage_limit",
 ]);
 
@@ -117,8 +121,15 @@ if (args.score) {
       `캐시 적중 ${hits}개: 이전 프롬프트로 만든 결과일 수 있어요. 프롬프트를 바꿨다면 PROMPT_VERSION을 올리세요.\n`,
     );
   }
-  const paid = results.filter((r) => r.body?.meta?.fallback || r.body?.meta?.provider === "anthropic").length;
-  if (paid) process.stderr.write(`유료 모델(Claude)이 답한 문장 ${paid}개: 무료 모델 평가에 섞여 있어요.\n`);
+  const answeredBy = new Map();
+  for (const r of results) {
+    const m = r.body?.meta;
+    if (m?.provider) answeredBy.set(`${m.provider}/${m.model}`, (answeredBy.get(`${m.provider}/${m.model}`) ?? 0) + 1);
+  }
+  if (answeredBy.size) {
+    const list = [...answeredBy].map(([model, n]) => `${model} ${n}개`).join(", ");
+    process.stderr.write(`답한 모델: ${list}${answeredBy.size > 1 ? " (여러 모델이 섞여 있어요)" : ""}\n`);
+  }
 }
 
 const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
@@ -162,9 +173,34 @@ if (usage.length) {
   );
 }
 
-// A 502 decode_failed spent up to two model calls but carries no usage.
-const unmetered = results.filter((r) => r.body?.error?.code === "decode_failed").length;
-if (unmetered) console.log(`decode_failed ${unmetered}개는 위 사용량에 안 들어가요 (각각 모델 호출 최대 2회).`);
+// Claude calls: estimated cost from the token counts ($ per million tokens, 2026-10 prices; cache
+// writes bill 1.25x input, cache reads 0.1x).
+const PRICES = { "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10] };
+// Includes the primary's billed attempts before the backup answered (meta.primary).
+const claudeCalls = results.flatMap((r) => {
+  const m = r.body?.meta;
+  const calls = (who) => (who?.provider === "anthropic" ? (who.usage ?? []).map((u) => ({ u, model: who.model })) : []);
+  return m ? [...calls(m.primary), ...calls(m)] : [];
+});
+if (claudeCalls.length) {
+  let dollars = 0;
+  let priced = 0;
+  for (const { u, model } of claudeCalls) {
+    const p = PRICES[model];
+    if (!p) continue;
+    priced++;
+    const input = (u.input_tokens ?? 0) + 1.25 * (u.cache_creation_input_tokens ?? 0) + 0.1 * (u.cache_read_input_tokens ?? 0);
+    dollars += (input * p[0] + (u.output_tokens ?? 0) * p[1]) / 1e6;
+  }
+  if (priced) {
+    console.log(`Claude 호출 ${priced}회 예상 비용 약 $${dollars.toFixed(4)} (1회 평균 약 $${(dollars / priced).toFixed(5)})`);
+  }
+}
+
+// A failed answer (decode_failed, model_unavailable, model_busy, …) may have spent up to four model
+// calls (primary and backup, two each) but carries no usage.
+const unmetered = results.filter((r) => r.status !== 200 && !STOP_CODES.has(r.body?.error?.code)).length;
+if (unmetered) console.log(`실패한 응답 ${unmetered}개는 위 사용량과 비용에 안 들어가요 (각각 모델 호출 최대 4회: 기본 2회 + 보조 2회).`);
 
 const stopped = results.filter((r) => STOP_CODES.has(r.body?.error?.code));
 const score = scoreRun(results.filter((r) => !stopped.includes(r)));
