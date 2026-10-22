@@ -384,15 +384,26 @@ describe("POST /api/decode", () => {
     expect(adapter.calls).toBe(0);
   });
 
-  it("rejects other origins when ALLOWED_ORIGINS is set", async () => {
+  it("rejects other origins when ALLOWED_ORIGINS is set, with a line for the owner", async () => {
     const ctx = createExecutionContext();
     const req = new Request("https://zalpha.test/api/decode", {
       method: "POST",
-      headers: { origin: "https://evil.example" },
+      headers: { origin: "https://evil.example:8443" },
       body: JSON.stringify({ text: "hi" }),
     });
-    const res = await handleDecode(req, { ...env, ALLOWED_ORIGINS: "https://zalphadecoder.com" }, ctx, deps(new FakeAdapter([])));
+    const { value: res, events } = await logged(() =>
+      handleDecode(req, { ...env, ALLOWED_ORIGINS: "https://zalphadecoder.com" }, ctx, deps(new FakeAdapter([]))),
+    );
     expect(res.status).toBe(403);
+    expect(((await res.json()) as any).error.code).toBe("forbidden_origin");
+    expect(events).toEqual([
+      {
+        event: "decode",
+        rejected: "forbidden_origin",
+        origin: "evil.example",
+        msg: expect.stringContaining("ALLOWED_ORIGINS에 넣고 배포하세요"),
+      },
+    ]);
   });
 });
 

@@ -34,8 +34,14 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     Number(f.cap) > 0 && Number(f.paid) >= Number(f.cap)
       ? `Claude 하루 상한이 차서(${f.paid}/${f.cap}) 보조 모델(Gemma)이 대신 답하고 있어요. 오늘(UTC 날짜) Gemma 호출은 ${f.n}번이에요. Claude 상한은 한국 시간 자정에 초기화돼요.`
       : `오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 ${f.n}번 불렀어요. 그 시각의 model_call·model_skipped 줄을 보세요. error가 config면 키·크레딧·실행 지역 문제, unavailable·rate_limited면 Anthropic 쪽 장애나 요청 과다예요.`,
-  // A miss refused by Turnstile, and a hit that went uncounted: only when our side is the problem.
-  decode: (f) => (f.rejected === "turnstile" ? turnstileServerProblem(f.turnstile) : undefined),
+  decode: (f) => {
+    if (f.rejected === "forbidden_origin") {
+      return "ALLOWED_ORIGINS에 없는 주소에서 온 디코드 요청을 막았어요(403). 우리 사이트 주소라면 wrangler.jsonc의 ALLOWED_ORIGINS에 넣고 배포하세요. 모르는 주소면 그대로 둬도 돼요.";
+    }
+    // A miss refused by Turnstile: only when our side is the problem.
+    return f.rejected === "turnstile" ? turnstileServerProblem(f.turnstile) : undefined;
+  },
+  // A hit that went uncounted, for the same reasons.
   count: (f) => turnstileServerProblem(f.turnstile),
   model_skipped: (f) =>
     f.reason === "no_key"

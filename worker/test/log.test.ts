@@ -57,8 +57,9 @@ describe("log", () => {
     expect(refused("siteverify_timeout")).toContain("5초");
     const visitorSide = ["missing", "timeout-or-duplicate", "invalid-input-response", "hostname_mismatch", "action_mismatch"];
     for (const reason of [...visitorSide, "rejected", "http_400"]) expect(refused(reason)).toBeUndefined();
-    // Only a Turnstile refusal: other rejected decodes are left alone here.
+    // Only a Turnstile refusal (or a foreign origin): other rejected decodes are left alone here.
     expect(line("decode", { cache: "miss", rejected: "daily_limit" })).not.toHaveProperty("msg");
+    expect(line("decode", { rejected: "forbidden_origin", origin: "evil.example" }).msg).toContain("ALLOWED_ORIGINS");
 
     // A hit is still served, but its count waits on the same check.
     expect(line("count", { cache: "hit", counted: 0, turnstile: "network" }).msg).toContain("집계되지 않아요");

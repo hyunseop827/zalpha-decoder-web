@@ -96,3 +96,18 @@ export function originAllowed(request: Request, allowed: string | undefined): bo
   const origin = request.headers.get("origin");
   return list.length === 0 || origin === null || list.includes(origin);
 }
+
+/**
+ * The Origin header's hostname, for logs ("https://evil.example:8443" → "evil.example"). A
+ * browser's opaque "null" stays "null"; anything else that isn't a URL is "invalid", so a forged
+ * header never reaches the logs as sent.
+ */
+export function originHost(request: Request): string {
+  const origin = request.headers.get("origin") ?? "";
+  if (origin === "null") return "null";
+  try {
+    return new URL(origin).hostname.slice(0, 253) || "invalid";
+  } catch {
+    return "invalid";
+  }
+}

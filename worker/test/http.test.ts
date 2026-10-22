@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readBodyLimited } from "../http";
+import { originHost, readBodyLimited } from "../http";
 
 const post = (body: BodyInit, headers: Record<string, string> = {}) =>
   new Request("https://zalpha.test/api/decode", { method: "POST", body, headers });
@@ -42,5 +42,22 @@ describe("readBodyLimited", () => {
 
   it("treats a missing body as empty", async () => {
     expect(await readBodyLimited(new Request("https://zalpha.test/"), 10)).toBe("");
+  });
+});
+
+describe("originHost", () => {
+  const from = (origin?: string) => originHost(post("{}", origin === undefined ? {} : { origin }));
+
+  it("keeps only the hostname of the Origin header", () => {
+    expect(from("https://evil.example:8443")).toBe("evil.example");
+    expect(from("https://user:secret@evil.example/path?q=010-1234-5678")).toBe("evil.example");
+    expect(from("null")).toBe("null");
+  });
+
+  it("says invalid for anything that isn't a URL with a host", () => {
+    expect(from("my phone is 010-1234-5678")).toBe("invalid");
+    expect(from("data:text/plain,hello")).toBe("invalid");
+    expect(from("")).toBe("invalid");
+    expect(from()).toBe("invalid");
   });
 });

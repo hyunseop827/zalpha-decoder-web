@@ -1,7 +1,7 @@
 import { consumeDailyLimit, countExpressions, refundDailyLimit, reserveModelCall, reservePaidCall } from "./counts";
 import { kstDay, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "./day";
 import { DecodeFailedError, type DecodeRun, runDecode } from "./decode";
-import { allowedHostnames, error, isStorageLimitError, json, originAllowed, readBodyLimited } from "./http";
+import { allowedHostnames, error, isStorageLimitError, json, originAllowed, originHost, readBodyLimited } from "./http";
 import { dailyIpHash, inputKeys, ipIdentity } from "./keys";
 import { log } from "./log";
 import type { ModelUsage } from "./providers/types";
@@ -122,7 +122,12 @@ export async function handleDecode(
   ctx: ExecutionContext,
   deps: DecodeDeps = defaultDeps,
 ): Promise<Response> {
-  if (!originAllowed(request, env.ALLOWED_ORIGINS)) return error("forbidden_origin", "Origin not allowed", 403);
+  if (!originAllowed(request, env.ALLOWED_ORIGINS)) {
+    // The owner sees this line with a msg: a new domain left out of ALLOWED_ORIGINS refuses every
+    // decode from it, cache hits included. Only the hostname is logged, never the header as sent.
+    log("decode", { rejected: "forbidden_origin", origin: originHost(request) });
+    return error("forbidden_origin", "Origin not allowed", 403);
+  }
 
   const raw = await readBodyLimited(request, MAX_BODY_BYTES);
   if (raw === null) return error("payload_too_large", "Request body too large", 413);
