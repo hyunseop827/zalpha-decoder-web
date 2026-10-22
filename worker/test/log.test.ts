@@ -21,6 +21,11 @@ describe("log", () => {
     });
     expect(line("model_call", { ok: false, error: "config" }).msg).toContain("API 키");
     expect(line("model_call", { ok: false, error: "unavailable" })).not.toHaveProperty("msg");
+    expect(line("model_call", { provider: "anthropic", ok: false, error: "unavailable" }).msg).toContain("Claude");
+    expect(line("model_call", { provider: "anthropic", ok: false, error: "rate_limited" }).msg).toContain("Claude");
+    expect(line("model_call", { provider: "anthropic", fallback: "free_cap", ok: false, error: "unavailable" }).msg).toContain(
+      "보조로 부른 Claude",
+    );
     expect(line("model_call", { ok: true })).not.toHaveProperty("msg");
     expect(line("decode", { cache: "hit" })).toEqual({ event: "decode", cache: "hit" });
   });

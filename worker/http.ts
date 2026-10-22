@@ -23,6 +23,7 @@ export type ErrorCode =
   | "new_decodes_paused"
   | "quota_exhausted"
   | "model_busy"
+  | "model_unavailable"
   | "decode_failed"
   | "storage_limit"
   | "internal";

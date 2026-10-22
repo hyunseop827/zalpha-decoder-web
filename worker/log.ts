@@ -18,9 +18,20 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     f.kind === "paid"
       ? `오늘(한국 날짜) 유료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 자정에 초기화돼요.`
       : `오늘(UTC 날짜) 무료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 한국 시간 09:00에 초기화돼요.`,
+  model_skipped: (f) =>
+    f.reason === "no_key"
+      ? "MODEL_PROVIDER가 anthropic인데 ANTHROPIC_API_KEY가 없어서 건너뛰었어요. 보조 모델이 있으면 보조 모델이 답해요."
+      : undefined,
   model_call: (f) => {
     if (f.error === "config") return "AI 요청이 거절됐어요. API 키·크레딧·권한·모델 이름을 확인하세요.";
     if (f.error === "quota") return "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.";
+    // Only Claude's failures get a line: it is the primary model since 2026-10-22, and Workers AI
+    // hiccups are common enough to be noise.
+    if (f.provider === "anthropic" && (f.error === "unavailable" || f.error === "rate_limited")) {
+      return f.fallback
+        ? "보조로 부른 Claude도 응답하지 않았어요(장애·과부하·시간 초과·요청 과다)."
+        : "Claude가 응답하지 않았어요(장애·과부하·시간 초과·요청 과다). 보조 모델이 켜져 있으면 보조 모델이 답해요.";
+    }
     return undefined;
   },
 };

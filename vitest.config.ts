@@ -21,6 +21,8 @@ export default defineConfig({
           IP_HASH_SECRET: "test-ip-secret",
           DAILY_LIMIT: "3",
           GLOBAL_DAILY_LIMIT: "100",
+          // Tests are written for Workers AI first; the ones about Anthropic first set it themselves.
+          MODEL_PROVIDER: "workers-ai",
           // Paid overflow off unless a test turns it on (with a fake adapter). The key is blanked
           // so a real one in a local .dev.vars never reaches the tests.
           MODEL_FALLBACK: "",

@@ -4,7 +4,16 @@ import { DecodeFailedError, type DecodeRun, runDecode } from "./decode";
 import { allowedHostnames, error, isStorageLimitError, json, originAllowed, readBodyLimited } from "./http";
 import { dailyIpHash, inputKeys, ipIdentity } from "./keys";
 import { log } from "./log";
-import { type ModelAdapter, anthropicKey, createAdapter, createFallbackAdapter } from "./providers";
+import type { ModelUsage } from "./providers/types";
+import {
+  type ModelAdapter,
+  type ProviderName,
+  anthropicKey,
+  backupProvider,
+  createAdapter,
+  createFallbackAdapter,
+  primaryProvider,
+} from "./providers";
 import type { DecodeResult } from "./schema";
 import { type Direction, DIRECTIONS, detectDirection, looksLikeContactInfo, normalizeInput } from "./text";
 import { verifyTurnstile } from "./turnstile";
@@ -14,10 +23,11 @@ const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 30;
 const DEFAULT_DAILY_LIMIT = 30;
 const DEFAULT_GLOBAL_DAILY_LIMIT = 400;
-// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 100).
+// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 400).
+// With Anthropic as the primary that pauses new decodes.
 const DEFAULT_PAID_DAILY_LIMIT = 0;
 
-/** DAILY_LIMIT (per person), GLOBAL_DAILY_LIMIT (free model) and PAID_DAILY_LIMIT, parsed. */
+/** DAILY_LIMIT (per person), GLOBAL_DAILY_LIMIT (Workers AI calls) and PAID_DAILY_LIMIT (Anthropic calls), parsed. */
 export function dailyCaps(env: Env) {
   return {
     limit: parseLimit(env.DAILY_LIMIT, DEFAULT_DAILY_LIMIT),
@@ -43,7 +53,7 @@ interface CachedEntry {
 export interface DecodeDeps {
   /** Primary model (MODEL_PROVIDER). */
   createAdapter: (env: Env) => ModelAdapter;
-  /** Paid overflow model. Only called once the overflow is on and a paid slot is reserved. */
+  /** Backup model (MODEL_FALLBACK). Only called once the backup is on and a slot is reserved for it. */
   createFallbackAdapter: (env: Env) => ModelAdapter;
   verifyTurnstile: typeof verifyTurnstile;
   now: () => Date;
@@ -54,38 +64,48 @@ const defaultDeps: DecodeDeps = { createAdapter, createFallbackAdapter, verifyTu
 type FailureKind = DecodeFailedError["kind"];
 
 /**
- * Why the paid overflow model was called: the free cap was full (or stopped the retry), the free
- * quota was used up, or both free attempts failed.
+ * Which daily cap counts a provider's calls, and the name logs use for it: Workers AI calls are
+ * the free allocation (ai_daily, GLOBAL_DAILY_LIMIT, UTC day), Anthropic calls are billed
+ * (paid_daily, PAID_DAILY_LIMIT, KST day). The same whichever of the two is the primary.
  */
-type FallbackReason = "free_cap" | "free_quota" | "free_failed";
-
-/** Why the paid overflow is off on this deployment (decode log `paid`, except "primary"). */
-type OverflowOff = "primary" | "off" | "no_key" | "limit_0";
-
-function failureKind(err: unknown): FailureKind {
-  return err instanceof DecodeFailedError ? err.kind : "unavailable";
-}
+type Lane = "free" | "paid";
+const LANE: Record<ProviderName, Lane> = { "workers-ai": "free", anthropic: "paid" };
 
 /**
- * Why the paid overflow can't run on this deployment, or undefined when it can (a paid slot
- * still has to be reserved). "primary": MODEL_PROVIDER=anthropic already is the paid model.
+ * Why the backup model was called: the primary's cap was full (or stopped its retry), its quota
+ * was used up, or it couldn't answer (two failed attempts, a rejected key, no key). Prefixed with
+ * the primary's lane: "free_cap" when Workers AI is the primary, "paid_failed" when Anthropic is.
  */
-function overflowOff(env: Env, primary: ModelAdapter, paidLimit: number): OverflowOff | undefined {
-  if (primary.provider === "anthropic") return "primary";
-  if ((env.MODEL_FALLBACK ?? "").trim() !== "anthropic") return "off";
-  if (!anthropicKey(env)) return "no_key";
-  if (paidLimit === 0) return "limit_0";
-  return undefined;
+type FallbackReason = `${Lane}_${"cap" | "quota" | "failed"}`;
+
+/** Why the backup wasn't called although the primary couldn't answer (decode log, under the backup's lane). */
+type BackupSkipped = "off" | "no_key" | "limit_0" | "daily_cap";
+
+/** One model's turn: whether it got a slot under its cap, and how it answered or failed. */
+interface Attempt {
+  called: boolean;
+  run?: DecodeRun;
+  adapter?: ModelAdapter;
+  failed?: FailureKind;
+  /** A failed turn still got a billed reply for this input that was unusable (on any attempt). */
+  replied?: boolean;
+  /** Usage of a failed turn's billed replies (debug meta only). */
+  usage?: ModelUsage[];
 }
+
+/** The cap or quota is used up: this model can't answer anyone until it resets. */
+const isClosed = (kind?: FailureKind) => kind === "daily_cap" || kind === "quota";
+/** The model replied to this input and the reply was unusable (invalid, refused, truncated). */
+const isInputFault = (kind?: FailureKind) => kind === "invalid_output" || kind === "bad_reply";
 
 /**
  * POST /api/decode  { text, direction?: "auto" | "en-ko" | "ko-en", turnstileToken }
  *
  * 1. normalize → keys      2. KV cache → hit returns immediately
- * 3. misses only: kill switch (DAILY_LIMIT or GLOBAL_DAILY_LIMIT "0") → Turnstile →
+ * 3. misses only: kill switch (DAILY_LIMIT, or the primary model's cap, "0") → Turnstile →
  *    per-person limit (KST day)
- * 4. free model under the global model-call cap (UTC day), +1 retry. If it can't answer
- *    (cap, quota, two failures): the paid overflow under PAID_DAILY_LIMIT (KST day), +1 retry
+ * 4. primary model (MODEL_PROVIDER) under its cap, +1 retry. If it can't answer (cap, quota,
+ *    two failures, no key): the backup (MODEL_FALLBACK) under its own cap, +1 retry
  * 5. KV put (30 days, records the model that answered) + expression counts
  *
  * Counts go to the expressions in result.terms, at most once per person per KST day. On a hit
@@ -176,7 +196,23 @@ export async function handleDecode(
 
   // 3. Kill switch, Turnstile, per-person limit
   const { limit, globalLimit, paidLimit } = dailyCaps(env);
-  if (limit === 0 || globalLimit === 0) {
+  // A typo in MODEL_PROVIDER throws here (500), before anyone's daily slot is used.
+  const primaryName = primaryProvider(env);
+  const backupName = backupProvider(env, primaryName);
+  const aiDay = utcDay(now);
+  // Every call, retries included, needs a slot under its provider's cap first.
+  const lanes: Record<Lane, { cap: number; reserve: () => Promise<boolean>; resetsIn: number }> = {
+    // Workers AI's free allocation resets at 00:00 UTC.
+    free: {
+      cap: globalLimit,
+      reserve: () => reserveModelCall(env.DB, aiDay, globalLimit),
+      resetsIn: secondsUntilUtcMidnight(now),
+    },
+    paid: { cap: paidLimit, reserve: () => reservePaidCall(env.DB, day, paidLimit), resetsIn: secondsUntilKstMidnight(now) },
+  };
+  const primaryLane = LANE[primaryName];
+  const backupLane: Lane = primaryLane === "free" ? "paid" : "free";
+  if (limit === 0 || lanes[primaryLane].cap === 0) {
     log("decode", { key: countKey, direction, cache: "miss", rejected: "paused" });
     return error("new_decodes_paused", "New decodes are paused; cached results are still served", 503);
   }
@@ -195,89 +231,98 @@ export async function handleDecode(
     });
   }
 
-  // 4. Model. Every call, retries included, needs a slot under its cap first.
-  //    Free model: GLOBAL_DAILY_LIMIT per UTC day (Workers AI's free allocation resets at 00:00 UTC).
-  //    If it can't answer (cap full, quota used up, or both attempts failed), the paid overflow
-  //    gets one call (+1 retry) under PAID_DAILY_LIMIT per KST day (owner decision 2026-10-19).
-  const aiDay = utcDay(now);
-  const primary = deps.createAdapter(env);
-  let adapter = primary;
-  let run: DecodeRun | undefined;
-  let freeFailed: FailureKind = "daily_cap";
-  let freeCalled = false;
-  if (await reserveModelCall(env.DB, aiDay, globalLimit)) {
-    freeCalled = true;
+  // 4. Models. The primary (MODEL_PROVIDER) first. If it can't answer (cap full, quota used up,
+  //    both attempts failed, no key), the backup (MODEL_FALLBACK) gets one call (+1 retry) under its
+  //    own cap. Owner decisions: Workers AI first with a paid overflow (2026-10-19), then Anthropic
+  //    first with the free model as the backup (2026-10-22).
+  const attempt = async (lane: Lane, create: () => ModelAdapter, logFields: Record<string, unknown>): Promise<Attempt> => {
+    if (!(await lanes[lane].reserve())) return { called: false, failed: "daily_cap" };
+    const adapter = create();
     try {
-      const beforeRetry = () => reserveModelCall(env.DB, aiDay, globalLimit);
-      run = await runDecode(primary, text, direction, { key: countKey }, { beforeRetry });
+      return { called: true, adapter, run: await runDecode(adapter, text, direction, logFields, { beforeRetry: lanes[lane].reserve }) };
     } catch (err) {
       // D1's daily limit, hit while reserving the retry: index.ts answers it as storage_limit.
       if (isStorageLimitError(err)) throw err;
-      freeFailed = failureKind(err);
+      const failed = err instanceof DecodeFailedError ? err : undefined;
+      return { called: true, adapter, failed: failed?.kind ?? "unavailable", replied: failed?.replied, usage: failed?.usage };
     }
+  };
+
+  let first: Attempt;
+  if (primaryName === "anthropic" && !anthropicKey(env)) {
+    // Nothing to call: the backup answers if there is one. The owner sees this line with a msg.
+    log("model_skipped", { key: countKey, provider: primaryName, reason: "no_key" });
+    first = { called: false, failed: "config" };
+  } else {
+    first = await attempt(primaryLane, () => deps.createAdapter(env), { key: countKey });
   }
 
-  // Cap or quota: the free model can't answer anyone until it resets, as opposed to failing on this input.
-  const freeClosed = freeFailed === "daily_cap" || freeFailed === "quota";
-  const overflow = overflowOff(env, primary, paidLimit);
-  let fallback: FallbackReason | undefined; // the paid model was called, and why
-  let paidFailed: FailureKind | undefined; // ... and how it failed
-  let paid: Exclude<OverflowOff, "primary"> | "daily_cap" | undefined; // wanted but not called, and why
-  if (!run && overflow === undefined) {
-    if (await reservePaidCall(env.DB, day, paidLimit)) {
-      fallback = freeFailed === "daily_cap" ? "free_cap" : freeFailed === "quota" ? "free_quota" : "free_failed";
-      const paidAdapter = deps.createFallbackAdapter(env);
-      try {
-        const beforeRetry = () => reservePaidCall(env.DB, day, paidLimit);
-        run = await runDecode(paidAdapter, text, direction, { key: countKey, fallback }, { beforeRetry });
-        adapter = paidAdapter;
-      } catch (err) {
-        if (isStorageLimitError(err)) throw err;
-        paidFailed = failureKind(err);
-      }
-    } else {
-      paid = "daily_cap";
-    }
-  } else if (!run && overflow !== "primary") {
-    paid = overflow;
-  }
-
+  let run = first.run;
+  let adapter = first.adapter;
+  let second: Attempt | undefined; // the backup got a slot and was called
+  let fallback: FallbackReason | undefined; // ... and why
+  let skipped: BackupSkipped | undefined; // the backup was wanted but not called, and why
   if (!run) {
-    // The paid failure decides the answer only when the paid model failed on this input (invalid
-    // or refused reply). An outage, a rejected key or a 429 says nothing about the input, so the
-    // answer is what the free side alone gives, as before the overflow existed.
-    const paidCapFull = paid === "daily_cap" || paidFailed === "daily_cap"; // before the call, or at the retry
-    let failed = freeFailed;
-    if (paidFailed === "invalid_output" || paidFailed === "bad_reply") failed = paidFailed;
-    else if (freeClosed && paidCapFull) failed = "daily_cap";
-    // The caps and outages aren't this person's fault. Give the slot back when the free model was
-    // never called (cap full) and the paid model wasn't called or never got through, as before
-    // the overflow existed.
-    const paidOutage =
-      paidFailed === "unavailable" || paidFailed === "rate_limited" || paidFailed === "quota" || paidFailed === "config";
-    if (!freeCalled && (!fallback || paidOutage)) await refundDailyLimit(env.DB, day, ipHash);
+    if (!backupName) skipped = "off";
+    else if (backupName === "anthropic" && !anthropicKey(env)) skipped = "no_key";
+    else if (lanes[backupLane].cap === 0) skipped = "limit_0";
+    else {
+      const reason: FallbackReason = `${primaryLane}_${first.failed === "daily_cap" ? "cap" : first.failed === "quota" ? "quota" : "failed"}`;
+      const backup = await attempt(backupLane, () => deps.createFallbackAdapter(env), { key: countKey, fallback: reason });
+      if (backup.called) {
+        second = backup;
+        fallback = reason;
+        run = backup.run;
+        adapter = backup.adapter;
+      } else {
+        skipped = "daily_cap";
+      }
+    }
+  }
+
+  if (!run || !adapter) {
+    // The backup's failure decides the answer only when it failed on this input (invalid or
+    // refused reply). An outage, a rejected key or a 429 says nothing about the input, so the
+    // answer is what the primary alone gives.
+    const primaryClosed = isClosed(first.failed);
+    // Its cap was full (before the call, or at the retry) or its quota is used up.
+    const backupClosed = skipped === "daily_cap" || isClosed(second?.failed);
+    const backupFailed = second?.failed;
+    let failed: FailureKind = first.failed ?? "unavailable";
+    if (backupFailed && isInputFault(backupFailed)) failed = backupFailed;
+    else if (primaryClosed && backupClosed) failed = "daily_cap";
+    // Caps, quotas, outages and a missing or rejected key aren't this person's fault: the slot is
+    // given back unless a model replied to this input and the reply was unusable, on any attempt
+    // (that reply was billed).
+    if (!first.replied && !second?.replied) await refundDailyLimit(env.DB, day, ipHash);
     log("decode", {
       key: countKey,
       direction,
       cache: "miss",
-      ...(freeCalled || fallback ? { failed, ms: Date.now() - started } : { rejected: "daily_cap" }),
+      ...(first.called || second ? { failed, ms: Date.now() - started } : { rejected: failed }),
       ...(fallback && { fallback }),
-      ...(paidFailed && { fallback_failed: paidFailed }),
-      ...(paid && { paid }),
+      ...(backupFailed && { fallback_failed: backupFailed }),
+      ...(skipped && { [backupLane]: skipped }),
     });
     // daily_cap_reached only when no model can answer anyone before a reset. A cap that only
-    // stopped the paid retry after the free model failed on this input is a failed decode.
-    if (failed === "daily_cap" && freeClosed) {
-      const resetsIn = paidCapFull
-        ? Math.min(secondsUntilUtcMidnight(now), secondsUntilKstMidnight(now)) // whichever cap resets first
-        : secondsUntilUtcMidnight(now);
-      const caps = paidCapFull ? `${globalLimit} free and ${paidLimit} paid` : `${globalLimit}`;
+    // stopped the backup's retry after the primary failed on this input is a failed decode.
+    if (failed === "daily_cap" && primaryClosed) {
+      const resetsIn = backupClosed
+        ? Math.min(lanes.free.resetsIn, lanes.paid.resetsIn) // whichever reopens first
+        : lanes[primaryLane].resetsIn;
+      const caps = backupClosed
+        ? `${lanes[primaryLane].cap} ${primaryLane} and ${lanes[backupLane].cap} ${backupLane}`
+        : `${lanes[primaryLane].cap}`;
       return error("daily_cap_reached", `Today's cap of ${caps} model calls is reached`, 503, {
         "retry-after": String(resetsIn),
       });
     }
     if (failed === "quota") return error("quota_exhausted", "Today's free model quota is used up", 503);
     if (failed === "rate_limited") return error("model_busy", "Model is busy, try again shortly", 503);
+    // The provider is down, timed out, or refused the request itself (key, credit, model name).
+    if (failed === "unavailable" || failed === "config") {
+      return error("model_unavailable", "The model can't be reached right now, try again later", 503);
+    }
     return error("decode_failed", "Could not decode this text", 502);
   }
 
@@ -291,8 +336,12 @@ export async function handleDecode(
     created_at: now.toISOString(),
   };
   // Contact-like input (phone numbers, emails, handles) is shown but never stored (owner decision
-  // 2026-10-19); countExpressions skips it too.
-  if (!looksLikeContactInfo(text)) {
+  // 2026-10-19); countExpressions skips it too. An answer from the free backup (Anthropic first,
+  // Claude couldn't answer) isn't stored either: the same sentence gets Claude again once it is
+  // back, and the KV free plan's 1,000 writes per UTC day stay enough for two Korean days of the
+  // Claude cap that one UTC day overlaps.
+  const freeBackup = fallback !== undefined && LANE[adapter.provider] === "free";
+  if (!looksLikeContactInfo(text) && !freeBackup) {
     ctx.waitUntil(
       // KV free plan: 1,000 writes/day. Past that the put fails; the user still gets the result.
       env.CACHE.put(cacheKey, JSON.stringify(entry), { expirationTtl: CACHE_TTL_SECONDS }).catch((err) =>
@@ -311,14 +360,24 @@ export async function handleDecode(
     model: adapter.model,
     attempts: run.attempts,
     ...(fallback && { fallback }),
+    ...(freeBackup && { stored: false }),
     ms: Date.now() - started,
   });
+  // Debug only: the primary's billed attempts before the backup answered, so cost estimates see them.
+  const primaryUsage = fallback && first.usage?.length ? { provider: primaryName, usage: first.usage } : undefined;
   return json(
     {
       ...result,
       cached: false,
       ...(debug && {
-        meta: { provider: adapter.provider, model: adapter.model, attempts: run.attempts, usage: run.usage, fallback },
+        meta: {
+          provider: adapter.provider,
+          model: adapter.model,
+          attempts: run.attempts,
+          usage: run.usage,
+          fallback,
+          ...(primaryUsage && { primary: { ...primaryUsage, model: first.adapter?.model } }),
+        },
       }),
     },
     200,

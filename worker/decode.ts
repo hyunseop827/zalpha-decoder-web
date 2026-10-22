@@ -41,6 +41,10 @@ export class DecodeFailedError extends Error {
   constructor(
     message: string,
     readonly kind: ProviderError["kind"] | "invalid_output" | "daily_cap",
+    /** Some attempt got a reply for this input that was unusable (invalid, refused, empty), so the model was billed for it. */
+    readonly replied = false,
+    /** Usage of the attempts that got a reply. */
+    readonly usage: ModelUsage[] = [],
   ) {
     super(message);
     this.name = "DecodeFailedError";
@@ -65,11 +69,13 @@ export async function runDecode(
   const usage: ModelUsage[] = [];
   let issues: string[] = [];
   let lastError: DecodeFailedError | undefined;
+  // The last error decides the kind, but a billed, unusable reply from an earlier attempt still counts.
+  let replied = false;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (attempt > 1 && options.beforeRetry && !(await options.beforeRetry())) {
       log("model_call", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, skipped: "daily_cap" });
-      lastError = new DecodeFailedError("global daily cap reached before the retry", "daily_cap");
+      lastError = new DecodeFailedError("global daily cap reached before the retry", "daily_cap", replied, usage);
       break;
     }
     const started = Date.now();
@@ -89,7 +95,8 @@ export async function runDecode(
       });
       if (parsed.ok) return { output: parsed.output, attempts: attempt, usage };
       issues = parsed.issues;
-      lastError = new DecodeFailedError(parsed.issues.join("; "), "invalid_output");
+      replied = true;
+      lastError = new DecodeFailedError(parsed.issues.join("; "), "invalid_output", replied, usage);
     } catch (err) {
       const kind = err instanceof ProviderError ? err.kind : "unavailable";
       const message = err instanceof Error ? err.message : String(err);
@@ -103,7 +110,8 @@ export async function runDecode(
         error: kind,
         message: message.slice(0, 300),
       });
-      lastError = new DecodeFailedError(message, kind);
+      if (kind === "bad_reply") replied = true;
+      lastError = new DecodeFailedError(message, kind, replied, usage);
       if (kind === "quota" || kind === "config") break;
     }
   }

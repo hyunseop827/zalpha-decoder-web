@@ -55,14 +55,15 @@ const LABELS = {
 const ERRORS: Record<string, string> = {
   invalid_input: "1~200자 사이로 입력해 주세요.",
   turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
-  // Per-person limit resets at Korean midnight; the global cap and Workers AI quota reset at 00:00 UTC.
+  // Per-person limit and the Claude cap reset at Korean midnight; the Workers AI cap and quota at 00:00 UTC (09:00 KST).
   daily_limit:
     "오늘 새로 디코드할 수 있는 횟수를 다 썼어요. 한국 시간 자정에 다시 열려요. 이미 디코드된 표현은 계속 볼 수 있어요.",
   daily_cap_reached:
-    "오늘 새 번역 한도가 다 찼어요. 이미 번역된 표현은 계속 볼 수 있어요. 늦어도 한국 시간 오전 9시에 다시 열려요.",
+    "오늘 새 번역 한도가 다 찼어요. 이미 번역된 표현은 계속 볼 수 있어요. 한국 시간 자정이나 오전 9시에 다시 열려요.",
   new_decodes_paused: "지금은 새 번역을 잠시 멈췄어요. 이미 번역된 표현은 계속 볼 수 있어요.",
   quota_exhausted: "오늘 무료 처리량을 모두 썼어요. 한국 시간 오전 9시에 다시 열려요.",
   model_busy: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.",
+  model_unavailable: "지금 번역 모델에 연결하지 못했어요. 잠시 후 다시 시도해 주세요. 이미 번역된 표현은 계속 볼 수 있어요.",
   decode_failed: "이 문장은 디코드하지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.",
   storage_limit: "오늘 서버 사용 한도에 닿았어요. 한국 시간 오전 9시에 다시 열려요.",
   network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
