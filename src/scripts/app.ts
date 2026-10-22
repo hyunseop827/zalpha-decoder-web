@@ -1,6 +1,6 @@
 // Same detection rule the API uses for direction "auto".
 import { type Direction, detectDirection } from "../../worker/text";
-import { errorMessage, failureCode, isPunctuationOnly } from "./page-rules";
+import { TIMED_OUT, errorMessage, failureCode, isPunctuationOnly, msLeft, raceTimeout } from "./page-rules";
 
 type Style = "formal" | "casual" | "meme";
 
@@ -57,6 +57,9 @@ const TURNSTILE_HINT = "사람인지 확인이 필요해요. 위의 체크박스
 // The Turnstile script didn't load at all: usually an ad or tracker blocker on challenges.cloudflare.com.
 const TURNSTILE_BLOCKED =
   "사람 확인 도구(Cloudflare Turnstile)를 불러오지 못했어요. 광고 차단기나 추적 방지 기능이 막고 있을 수 있어요. 이 사이트에서 끄고 다시 시도해 주세요.";
+// The script is still loading after TURNSTILE_LOAD_MS: a network that holds the connection open.
+const TURNSTILE_SLOW =
+  "사람 확인 도구(Cloudflare Turnstile)가 응답하지 않아요. 회사·학교 와이파이가 막고 있을 수 있어요. 휴대폰 데이터 같은 다른 네트워크에서 다시 시도해 주세요.";
 
 // From the iOS app's empty-input messages.
 const EMPTY_MESSAGES = [
@@ -174,7 +177,14 @@ declare global {
   }
 }
 
+// A decode waits at most this long for the script, counted from when it started loading (the
+// first focus on the input), so the next decode doesn't wait again. Then it goes without a token:
+// cache hits still show, new sentences get turnstile_failed (shown as TURNSTILE_SLOW). The script
+// tag stays, so a late load still renders the widget and the decode after that gets a token.
+const TURNSTILE_LOAD_MS = 10_000;
+
 let turnstileReady: Promise<void> | null = null;
+let turnstileLoadStarted = 0;
 // The last attempt to load the Turnstile script failed (blocked or offline); the next one retries.
 let turnstileBlocked = false;
 let widgetId: string | undefined;
@@ -204,6 +214,7 @@ function loadTurnstile(): Promise<void> {
       script.remove();
       reject(new Error("turnstile failed to load"));
     };
+    turnstileLoadStarted = Date.now();
     document.head.append(script);
   })
     .then(() => {
@@ -240,7 +251,9 @@ function loadTurnstile(): Promise<void> {
 
 /** A fresh single-use token, or null if Turnstile is unavailable (cache hits still work without one). */
 async function takeToken(): Promise<string | null> {
-  await loadTurnstile();
+  const ready = loadTurnstile();
+  const loadLeft = msLeft(turnstileLoadStarted, TURNSTILE_LOAD_MS, Date.now());
+  if ((await raceTimeout(ready, loadLeft)) === TIMED_OUT) return null;
   if (!window.turnstile || widgetId === undefined) return null;
   if (pendingToken) {
     const token = pendingToken;
@@ -280,6 +293,49 @@ function hideTurnstileHint() {
 /** Smooth scrolling unless the reader asked for reduced motion. */
 function scrollBehavior(): ScrollBehavior {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
+// The page gives up on /api/decode after 90 s. The server's slowest answer is about 70 s: two
+// Claude calls that each time out at 25 s (providers/anthropic.ts), two Workers AI calls (about
+// 9.5 s at most so far, no limit of their own), D1, and the Turnstile check (5 s limit in
+// worker/turnstile.ts). Recompute this if any of those change.
+const DECODE_TIMEOUT_MS = 90_000;
+
+/**
+ * POST /api/decode, with one time limit over the request and reading its body. Throws "timeout"
+ * or "network"; any status comes back with its body (null when it isn't JSON).
+ */
+async function postDecode(payload: { text: string; direction: Direction; turnstileToken?: string }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DECODE_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/decode", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch (err) {
+      // Not JSON (a Cloudflare error page, a wifi login page): the status picks the message.
+      if (!(err instanceof SyntaxError)) throw err;
+    }
+    return { res, body };
+  } catch {
+    throw new Error(controller.signal.aborted ? "timeout" : "network");
+  } finally {
+    clearTimeout(timer);
+    refreshToken();
+  }
+}
+
+/** The message for a failed decode. */
+function failureMessage(code: string): string {
+  // Cache hits work without a token, so a script that never loaded only shows up as turnstile_failed.
+  if (code === "turnstile_failed" && !window.turnstile) return turnstileBlocked ? TURNSTILE_BLOCKED : TURNSTILE_SLOW;
+  return errorMessage(code);
 }
 
 // "verifying" = waiting for a Turnstile token, "decoding" = the request is in flight.
@@ -326,27 +382,12 @@ async function decode(raw: string) {
     // Got a token, or gave up waiting; either way the "tick the box" hint is done.
     hideTurnstileHint();
     setBusy("decoding");
-    let res: Response;
-    try {
-      res = await fetch("/api/decode", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, direction, turnstileToken: token ?? undefined }),
-      });
-    } catch {
-      throw new Error("network");
-    } finally {
-      refreshToken();
-    }
-    // A body that isn't JSON (a Cloudflare error page, a wifi login page) reads as null.
-    const body: unknown = await res.json().catch(() => null);
+    const { res, body } = await postDecode({ text, direction, turnstileToken: token ?? undefined });
     const data = body as DecodeResponse | null;
     if (!res.ok || !data?.renderings) throw new Error(failureCode(res.status, body));
     renderResult(data, text);
   } catch (err) {
-    const code = err instanceof Error ? err.message : "unknown";
-    // Cache hits work without a token, so a blocked script only shows up as turnstile_failed.
-    showMessage(code === "turnstile_failed" && turnstileBlocked ? TURNSTILE_BLOCKED : errorMessage(code));
+    showMessage(failureMessage(err instanceof Error ? err.message : "unknown"));
     // A previous result stays on screen as it was (setBusy clears the skeleton); scrolling to it
     // could push the message off-screen on a phone, so bring the message into view instead.
     if (!lastResult) results.hidden = true;

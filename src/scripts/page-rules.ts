@@ -4,7 +4,7 @@
 import type { ErrorCode } from "../../worker/http";
 
 /** Failures the page names itself: no answer at all, or an answer without a server code it knows. */
-export type PageErrorCode = "network" | "http_429" | "http_4xx" | "http_5xx" | "bad_response";
+export type PageErrorCode = "network" | "timeout" | "http_429" | "http_4xx" | "http_5xx" | "bad_response";
 
 // Server codes a request from this page never earns on its own (a bad body, a wrong method or
 // path); if one does come back, the status picks the message.
@@ -31,6 +31,8 @@ export const ERRORS = {
   storage_limit: "오늘 서버 사용 한도에 닿았어요. 한국 시간 오전 9시에 다시 열려요.",
   internal: "서버에서 오류가 났어요. 잠시 뒤에도 같으면 서버 쪽을 고쳐야 하는 문제예요.",
   network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
+  // No answer within DECODE_TIMEOUT_MS (app.ts).
+  timeout: "응답이 너무 오래 걸렸어요. 잠시 후 다시 시도해 주세요. 이미 번역된 표현은 계속 볼 수 있어요.",
   // Not JSON or not a code we know: a Cloudflare error page, a WAF rule, a wifi login page.
   http_429: "요청이 너무 잦아요. 1분쯤 기다렸다가 다시 시도해 주세요.",
   http_4xx: "요청을 처리하지 못했어요. 페이지를 새로 고친 뒤 다시 시도해 주세요.",
@@ -76,4 +78,20 @@ export function isPunctuationOnly(text: string): boolean {
   // The same first steps as normalizeInput: NFC (U+1FEF becomes "`"), then full-width ASCII ("？").
   const folded = text.normalize("NFC").replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   return folded.trim() !== "" && NOTHING_TO_DECODE.test(folded);
+}
+
+export const TIMED_OUT = Symbol("timed out");
+
+/** The promise's value, or TIMED_OUT if it hasn't settled within `ms`. A settled promise wins even at 0 ms. */
+export function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** What is left of a `limitMs` budget that started at `startedAt`, never below 0. */
+export function msLeft(startedAt: number, limitMs: number, now: number): number {
+  return Math.max(0, startedAt + limitMs - now);
 }

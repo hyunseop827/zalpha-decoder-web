@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ERRORS, GENERIC_ERROR, errorMessage, failureCode, isPunctuationOnly } from "../../src/scripts/page-rules";
+import {
+  ERRORS,
+  GENERIC_ERROR,
+  TIMED_OUT,
+  errorMessage,
+  failureCode,
+  isPunctuationOnly,
+  msLeft,
+  raceTimeout,
+} from "../../src/scripts/page-rules";
 import type { ErrorCode } from "../http";
 import { normalizeInput } from "../text";
 
@@ -76,6 +85,8 @@ describe("errorMessage", () => {
     expect(errorMessage("internal")).toContain("서버에서 오류");
     expect(errorMessage("http_429")).toContain("1분쯤");
     expect(errorMessage("bad_response")).toContain("와이파이 로그인");
+    expect(errorMessage("timeout")).toContain("너무 오래");
+    expect(errorMessage("network")).toContain("인터넷 연결");
   });
 
   it("falls back to the generic message for anything else", () => {
@@ -134,5 +145,37 @@ describe("isPunctuationOnly", () => {
       }
     }
     expect(mismatches).toEqual([]);
+  });
+});
+
+describe("raceTimeout", () => {
+  it("returns the value when the promise wins", async () => {
+    expect(await raceTimeout(Promise.resolve(1), 1000)).toBe(1);
+    const late = new Promise((resolve) => setTimeout(() => resolve("late but in time"), 5));
+    expect(await raceTimeout(late, 1000)).toBe("late but in time");
+  });
+
+  it("gives up on a promise that never settles", async () => {
+    expect(await raceTimeout(new Promise(() => {}), 10)).toBe(TIMED_OUT);
+  });
+
+  it("still takes an already settled promise at 0 ms", async () => {
+    // A decode after the Turnstile script has loaded: no time left, but nothing to wait for.
+    expect(await raceTimeout(Promise.resolve("loaded"), 0)).toBe("loaded");
+    expect(await raceTimeout(new Promise(() => {}), 0)).toBe(TIMED_OUT);
+  });
+
+  it("passes a rejection through", async () => {
+    await expect(raceTimeout(Promise.reject(new Error("no")), 1000)).rejects.toThrow("no");
+  });
+});
+
+describe("msLeft", () => {
+  it("counts from when the wait started, never below 0", () => {
+    // The Turnstile script started loading at 1000 (the first focus) with a 10 s limit.
+    expect(msLeft(1000, 10_000, 1000)).toBe(10_000);
+    expect(msLeft(1000, 10_000, 7000)).toBe(4000);
+    expect(msLeft(1000, 10_000, 11_000)).toBe(0);
+    expect(msLeft(1000, 10_000, 60_000)).toBe(0);
   });
 });
