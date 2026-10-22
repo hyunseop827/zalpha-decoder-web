@@ -156,7 +156,9 @@ input.addEventListener("keydown", (e) => {
   // Korean IME: Enter that commits a syllable must not submit.
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
-    form.requestSubmit();
+    // requestSubmit is Safari 16+; iOS 15 (iPhone 7 and older) only has click().
+    if (typeof form.requestSubmit === "function") form.requestSubmit();
+    else submit.click();
   }
 });
 
@@ -215,6 +217,8 @@ function loadTurnstile(): Promise<void> {
       reject(new Error("turnstile failed to load"));
     };
     turnstileLoadStarted = Date.now();
+    // The message for a stalled load follows this load, not an earlier one that failed.
+    turnstileBlocked = false;
     document.head.append(script);
   })
     .then(() => {
@@ -315,12 +319,15 @@ async function postDecode(payload: { text: string; direction: Direction; turnsti
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
+    // Read the text first: a failed read is the network (or the timeout), a failed parse is a body
+    // that isn't JSON (a Cloudflare error page, a wifi login page) and the status picks the message.
+    // res.json() can't tell them apart on Safari, which rejects a bad body with a DOMException.
+    const raw = await res.text();
     let body: unknown = null;
     try {
-      body = await res.json();
-    } catch (err) {
-      // Not JSON (a Cloudflare error page, a wifi login page): the status picks the message.
-      if (!(err instanceof SyntaxError)) throw err;
+      body = JSON.parse(raw);
+    } catch {
+      body = null;
     }
     return { res, body };
   } catch {
