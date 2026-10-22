@@ -1,5 +1,6 @@
 // Same detection rule the API uses for direction "auto".
 import { type Direction, detectDirection } from "../../worker/text";
+import { ERRORS, errorMessage, failureCode } from "./page-rules";
 
 type Style = "formal" | "casual" | "meme";
 
@@ -52,23 +53,6 @@ const LABELS = {
   },
 };
 
-const ERRORS: Record<string, string> = {
-  invalid_input: "1~200자 사이로 입력해 주세요.",
-  turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
-  // Per-person limit and the Claude cap reset at Korean midnight; the Workers AI cap and quota at 00:00 UTC (09:00 KST).
-  daily_limit:
-    "오늘 새로 디코드할 수 있는 횟수를 다 썼어요. 한국 시간 자정에 다시 열려요. 이미 디코드된 표현은 계속 볼 수 있어요.",
-  daily_cap_reached:
-    "오늘 새 번역 한도가 다 찼어요. 이미 번역된 표현은 계속 볼 수 있어요. 한국 시간 자정이나 오전 9시에 다시 열려요.",
-  new_decodes_paused: "지금은 새 번역을 잠시 멈췄어요. 이미 번역된 표현은 계속 볼 수 있어요.",
-  quota_exhausted: "오늘 무료 처리량을 모두 썼어요. 한국 시간 오전 9시에 다시 열려요.",
-  model_busy: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.",
-  model_unavailable: "지금 번역 모델에 연결하지 못했어요. 잠시 후 다시 시도해 주세요. 이미 번역된 표현은 계속 볼 수 있어요.",
-  decode_failed: "이 문장은 디코드하지 못했어요. 표현을 조금 바꿔서 다시 시도해 주세요.",
-  storage_limit: "오늘 서버 사용 한도에 닿았어요. 한국 시간 오전 9시에 다시 열려요.",
-  network: "인터넷 연결을 확인하고 다시 시도해 주세요.",
-};
-const GENERIC_ERROR = "문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
 const TURNSTILE_HINT = "사람인지 확인이 필요해요. 위의 체크박스를 눌러 주세요.";
 // The Turnstile script didn't load at all: usually an ad or tracker blocker on challenges.cloudflare.com.
 const TURNSTILE_BLOCKED =
@@ -316,7 +300,7 @@ async function decode(raw: string) {
     return;
   }
   if ([...text].length > MAX_CHARS) {
-    showMessage(ERRORS.invalid_input!);
+    showMessage(ERRORS.invalid_input);
     return;
   }
   // Clear the last message, except the "tick the box" hint while the checkbox is still waiting.
@@ -346,13 +330,15 @@ async function decode(raw: string) {
     } finally {
       refreshToken();
     }
-    const body = (await res.json().catch(() => null)) as (DecodeResponse & { error?: { code: string } }) | null;
-    if (!res.ok || !body?.renderings) throw new Error(body?.error?.code ?? "unknown");
-    renderResult(body, text);
+    // A body that isn't JSON (a Cloudflare error page, a wifi login page) reads as null.
+    const body: unknown = await res.json().catch(() => null);
+    const data = body as DecodeResponse | null;
+    if (!res.ok || !data?.renderings) throw new Error(failureCode(res.status, body));
+    renderResult(data, text);
   } catch (err) {
     const code = err instanceof Error ? err.message : "unknown";
     // Cache hits work without a token, so a blocked script only shows up as turnstile_failed.
-    showMessage(code === "turnstile_failed" && turnstileBlocked ? TURNSTILE_BLOCKED : (ERRORS[code] ?? GENERIC_ERROR));
+    showMessage(code === "turnstile_failed" && turnstileBlocked ? TURNSTILE_BLOCKED : errorMessage(code));
     // A previous result stays on screen as it was (setBusy clears the skeleton); scrolling to it
     // could push the message off-screen on a phone, so bring the message into view instead.
     if (!lastResult) results.hidden = true;
