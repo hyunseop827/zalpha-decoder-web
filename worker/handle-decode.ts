@@ -73,14 +73,26 @@ const LANE: Record<ProviderName, Lane> = { "workers-ai": "free", anthropic: "pai
 
 /**
  * Why the backup model was called: the primary's cap was full (or stopped its retry), its quota
- * was used up, or it couldn't answer (two failed attempts, a rejected key, a Claude 429, no key).
- * Prefixed with the primary's lane: "free_cap" when Workers AI is the primary, "paid_failed" when
- * Anthropic is.
+ * or credit was used up, or it couldn't answer (two failed attempts, a rejected key, a Claude 429,
+ * no key). Prefixed with the primary's lane: "free_cap" when Workers AI is the primary,
+ * "paid_credit" or "paid_failed" when Anthropic is.
  */
-type FallbackReason = `${Lane}_${"cap" | "quota" | "failed"}`;
+type FallbackReason = `${Lane}_${"cap" | "quota" | "credit" | "failed"}`;
 
-/** Why the backup wasn't called although the primary couldn't answer (decode log, under the backup's lane). */
-type BackupSkipped = "off" | "no_key" | "limit_0" | "daily_cap";
+/**
+ * Why the backup wasn't called although the primary couldn't answer (decode log, under the
+ * backup's lane). "not_limit": MODEL_FALLBACK_ON is "limits" and the primary failed for another
+ * reason (an outage, a rejected key, an unusable reply, a refusal).
+ */
+type BackupSkipped = "off" | "not_limit" | "no_key" | "limit_0" | "daily_cap";
+
+/**
+ * MODEL_FALLBACK_ON: "limits" asks the backup only when the primary ran out (its cap, quota or
+ * credit) or hit the provider's rate limit (owner decision 2026-10-22: "Claude 고정, 크레딧이나
+ * 한도가 다 차면 Gemma"). Anything else, including empty, means "any": the backup answers whenever
+ * the primary couldn't.
+ */
+const isLimit = (kind?: FailureKind) => kind === "daily_cap" || kind === "quota" || kind === "credit" || kind === "rate_limited";
 
 /** One model's turn: whether it got a slot under its cap, and how it answered or failed. */
 interface Attempt {
@@ -94,6 +106,8 @@ interface Attempt {
   usage?: ModelUsage[];
   /** Seconds the provider asked us to wait (Claude's 429 retry-after), when it said. */
   retryAfter?: number;
+  /** The model declined this input, also on the retry with context (Claude's refusal). */
+  refused?: boolean;
 }
 
 /** The cap or quota is used up: this model can't answer anyone until it resets. */
@@ -240,10 +254,12 @@ export async function handleDecode(
     });
   }
 
-  // 4. Models. The primary (MODEL_PROVIDER) first. If it can't answer (cap full, quota used up,
-  //    both attempts failed, a Claude 429, no key), the backup (MODEL_FALLBACK) gets one call (+1
-  //    retry) under its own cap. Owner decisions: Workers AI first with a paid overflow
-  //    (2026-10-19), then Anthropic first with the free model as the backup (2026-10-22).
+  // 4. Models. The primary (MODEL_PROVIDER) first. If it can't answer, the backup (MODEL_FALLBACK)
+  //    gets one call (+1 retry) under its own cap: with MODEL_FALLBACK_ON "limits" only when the
+  //    primary's cap, quota or credit ran out or it hit a 429, otherwise for any failure. Owner
+  //    decisions: Workers AI first with a paid overflow (2026-10-19), then Anthropic first with the
+  //    free model as the backup (2026-10-22), used only for limits (later on 2026-10-22).
+  const fallbackOnLimitsOnly = (env.MODEL_FALLBACK_ON ?? "").trim() === "limits";
   const attempt = async (lane: Lane, create: () => ModelAdapter, logFields: Record<string, unknown>): Promise<Attempt> => {
     if (!(await lanes[lane].reserve())) return { called: false, failed: "daily_cap" };
     const adapter = create();
@@ -265,6 +281,7 @@ export async function handleDecode(
         replied: err.replied,
         usage: err.usage,
         retryAfter: err.retryAfter,
+        refused: err.refused,
       };
     }
   };
@@ -285,10 +302,12 @@ export async function handleDecode(
   let skipped: BackupSkipped | undefined; // the backup was wanted but not called, and why
   if (!run) {
     if (!backupName) skipped = "off";
+    else if (fallbackOnLimitsOnly && !isLimit(first.failed)) skipped = "not_limit";
     else if (backupName === "anthropic" && !anthropicKey(env)) skipped = "no_key";
     else if (lanes[backupLane].cap === 0) skipped = "limit_0";
     else {
-      const reason: FallbackReason = `${primaryLane}_${first.failed === "daily_cap" ? "cap" : first.failed === "quota" ? "quota" : "failed"}`;
+      const why = first.failed === "daily_cap" ? "cap" : first.failed === "quota" || first.failed === "credit" ? first.failed : "failed";
+      const reason: FallbackReason = `${primaryLane}_${why}`;
       const backup = await attempt(backupLane, () => deps.createFallbackAdapter(env), { key: countKey, fallback: reason });
       if (backup.called) {
         second = backup;
@@ -316,6 +335,9 @@ export async function handleDecode(
     // given back unless a model replied to this input and the reply was unusable, on any attempt
     // (that reply was billed).
     if (!first.replied && !second?.replied) await refundDailyLimit(env.DB, day, ipHash);
+    // A refusal decides the answer when the reply that decides it was declined, on the retry too.
+    const decidedByBackup = backupFailed !== undefined && isInputFault(backupFailed);
+    const refused = failed === "bad_reply" && (decidedByBackup ? second?.refused === true : first.refused === true);
     log("decode", {
       key: countKey,
       direction,
@@ -324,6 +346,7 @@ export async function handleDecode(
       ...(fallback && { fallback }),
       ...(backupFailed && { fallback_failed: backupFailed }),
       ...(skipped && { [backupLane]: skipped }),
+      ...(refused && { refused: true }),
     });
     // daily_cap_reached only when no model can answer anyone before a reset. A cap that only
     // stopped the backup's retry after the primary failed on this input is a failed decode.
@@ -345,10 +368,14 @@ export async function handleDecode(
       const wait: Record<string, string> = first.retryAfter ? { "retry-after": String(first.retryAfter) } : {};
       return error("model_busy", "Model is busy, try again shortly", 503, wait);
     }
-    // The provider is down, timed out, or refused the request itself (key, credit, model name).
-    if (failed === "unavailable" || failed === "config") {
+    // The provider is down, timed out, refused the request itself (key, model name, region), or the
+    // account is out of credit and no backup answered.
+    if (failed === "unavailable" || failed === "config" || failed === "credit") {
       return error("model_unavailable", "The model can't be reached right now, try again later", 503);
     }
+    // Declined twice, the second time with the site's context: final (the owner accepts that
+    // hateful or abusive text isn't translated).
+    if (refused) return error("refused", "The model declined to translate this text", 422);
     return error("decode_failed", "Could not decode this text", 502);
   }
 

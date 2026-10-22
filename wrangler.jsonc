@@ -50,9 +50,12 @@
     // New decodes per person (IPv4 address or IPv6 /64) per Korean day. "0" pauses all new
     // decodes (cache hits are still served).
     "DAILY_LIMIT": "30",
-    // Backup model: the other provider, asked once (+1 retry) when the primary can't answer (cap
-    // full, quota used up, two failed attempts, no key). "" turns it off.
+    // Backup model: the other provider, asked once (+1 retry) when the primary can't answer. "" turns it off.
     "MODEL_FALLBACK": "workers-ai",
+    // When the backup is asked: "limits" = only when the primary's cap, quota or credit ran out or
+    // it hit the provider's rate limit (429); "any" = for any failure. Owner decision 2026-10-22:
+    // Claude answers everything else itself (an outage or a rejected key shows "try again later").
+    "MODEL_FALLBACK_ON": "limits",
     // Workers AI calls per UTC day across everyone, retries included, to stay inside the free
     // allocation (it resets at 00:00 UTC). "0" stops Workers AI calls; as the primary's cap it
     // pauses all new decodes.

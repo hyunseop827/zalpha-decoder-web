@@ -24,6 +24,7 @@ export type ErrorCode =
   | "quota_exhausted"
   | "model_busy"
   | "model_unavailable"
+  | "refused"
   | "decode_failed"
   | "storage_limit"
   | "internal";

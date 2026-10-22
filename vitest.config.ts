@@ -23,6 +23,8 @@ export default defineConfig({
           GLOBAL_DAILY_LIMIT: "100",
           // Tests are written for Workers AI first; the ones about Anthropic first set it themselves.
           MODEL_PROVIDER: "workers-ai",
+          // Tests are written for a backup on any failure; the "limits" ones set it themselves.
+          MODEL_FALLBACK_ON: "any",
           // Paid overflow off unless a test turns it on (with a fake adapter). The key is blanked
           // so a real one in a local .dev.vars never reaches the tests.
           MODEL_FALLBACK: "",

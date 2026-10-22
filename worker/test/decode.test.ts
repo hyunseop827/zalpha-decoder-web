@@ -707,6 +707,9 @@ describe("Anthropic first, Workers AI as the backup", () => {
     PAID_DAILY_LIMIT: "5",
   } as Partial<Env>;
   const claude = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fake-claude");
+  // What the Anthropic adapter throws on a refusal: billed, and retried once with the site's context.
+  const refusal = (usage?: { input_tokens: number; output_tokens: number }) =>
+    new ProviderError("refusal", "bad_reply", { refusal: true, feedback: "context", usage });
   const NO_KEY = { ANTHROPIC_API_KEY: "" } as Partial<Env>;
   const send = (text: string, primary: FakeAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
     logged(() => decode({ text, turnstileToken: "t" }, deps(primary, true, NOW, backup), {}, { ...FIRST, ...vars }));
@@ -759,8 +762,8 @@ describe("Anthropic first, Workers AI as the backup", () => {
     ["Claude is down twice", [new ProviderError("529 overloaded", "unavailable")], 2],
     ["Claude's key is rejected (no retry)", [new ProviderError("401 invalid x-api-key", "config")], 1],
     ["Claude's replies are invalid twice", ["not json"], 2],
-    ["Claude refuses (no retry)", [new ProviderError("refusal", "bad_reply", { noRetry: true }), koOutput()], 1],
-  ] as const)("lets the free model answer (paid_failed) when %s", async (_, replies, calls) => {
+    ["Claude refuses twice", [refusal()], 2],
+  ] as const)("lets the free model answer (paid_failed) when %s (MODEL_FALLBACK_ON any)", async (_, replies, calls) => {
     const primary = claude([...replies]);
     const backup = new FakeAdapter([koOutput()]);
     const { value: res, events } = await send("it's giving", primary, backup);
@@ -774,21 +777,28 @@ describe("Anthropic first, Workers AI as the backup", () => {
     ]);
   });
 
-  it("keeps the slot used after a refusal, and shows its billed tokens in debug meta", async () => {
+  it("keeps the slot used after refusals, and shows their billed tokens in debug meta", async () => {
     const billed = { input_tokens: 1200, output_tokens: 5 };
-    const primary = claude([new ProviderError("refusal", "bad_reply", { noRetry: true, usage: billed })]);
+    const primary = claude([refusal(billed)]);
     const { value: res } = await send("it's giving", primary, new FakeAdapter([koOutput()]), { DEBUG_META: "1" });
     expect(res.status).toBe(200);
-    expect(primary.calls).toBe(1);
-    expect(((await res.json()) as any).meta.primary).toEqual({ provider: "anthropic", model: "fake-claude", usage: [billed] });
-    expect(await personSlots()).toEqual([{ n: 1 }]); // the refusal was billed
+    expect(primary.calls).toBe(2);
+    expect(((await res.json()) as any).meta.primary).toEqual({ provider: "anthropic", model: "fake-claude", usage: [billed, billed] });
+    expect(await personSlots()).toEqual([{ n: 1 }]); // the refusals were billed
 
-    // No backup: the input is the problem, not an outage.
-    const { value: alone } = await send("no cap", claude([new ProviderError("refusal", "bad_reply", { noRetry: true })]), unused(), {
-      MODEL_FALLBACK: "",
-    });
-    expect(alone.status).toBe(502);
-    expect(await code(alone)).toBe("decode_failed");
+    // No backup: declined twice is final, and the page says so.
+    const { value: alone, events } = await send("no cap", claude([refusal()]), unused(), { MODEL_FALLBACK: "" });
+    expect(alone.status).toBe(422);
+    expect(await code(alone)).toBe("refused");
+    expect(events.filter((e) => e.event === "decode")).toEqual([expect.objectContaining({ failed: "bad_reply", refused: true })]);
+  });
+
+  it("answers when Claude's retry with context works after a refusal", async () => {
+    const primary = claude([refusal(), koOutput()]);
+    const { value: res } = await send("it's giving", primary, unused(), { MODEL_FALLBACK: "" });
+    expect(res.status).toBe(200);
+    expect(primary.calls).toBe(2);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
   });
 
   // Claude's 429: no second call right away (it would get another 429), the free model answers.
@@ -964,6 +974,71 @@ describe("Anthropic first, Workers AI as the backup", () => {
     expect(events.filter((e) => e.event === "decode")).toEqual([
       expect.objectContaining({ rejected: "daily_cap", free: "daily_cap" }),
     ]);
+  });
+});
+
+describe("Claude first, Workers AI only for limits (MODEL_FALLBACK_ON limits)", () => {
+  // The production setting since 2026-10-22: Gemma answers only when Claude ran out.
+  const LIMITS = {
+    MODEL_PROVIDER: "anthropic",
+    MODEL_FALLBACK: "workers-ai",
+    MODEL_FALLBACK_ON: "limits",
+    ANTHROPIC_API_KEY: "test-key-not-real",
+    PAID_DAILY_LIMIT: "5",
+  } as Partial<Env>;
+  const claude = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fake-claude");
+  const send = (text: string, primary: FakeAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
+    logged(() => decode({ text, turnstileToken: "t" }, deps(primary, true, NOW, backup), {}, { ...LIMITS, ...vars }));
+
+  it.each([
+    ["the Claude cap is full", [], "paid_cap", 0],
+    ["the credit is used up", [new ProviderError("402 billing_error", "credit")], "paid_credit", 1],
+    ["Claude hits a 429", [new ProviderError("429 rate limited", "rate_limited", { noRetry: true })], "paid_failed", 1],
+  ] as const)("lets the free model answer when %s", async (why, replies, reason, calls) => {
+    if (why === "the Claude cap is full") await fill("paid_daily", "2026-10-18", 5);
+    const primary = replies.length ? claude([...replies]) : unused();
+    const backup = new FakeAdapter([koOutput()]);
+    const { value: res, events } = await send("it's giving", primary, backup);
+    expect(res.status).toBe(200);
+    expect(primary.calls).toBe(calls);
+    expect(backup.calls).toBe(1);
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ provider: "workers-ai", fallback: reason }),
+    ]);
+  });
+
+  it.each([
+    ["Claude is down twice", [new ProviderError("529 overloaded", "unavailable")], 2, "model_unavailable", 503, 0],
+    ["Claude's key is rejected", [new ProviderError("401 invalid x-api-key", "config")], 1, "model_unavailable", 503, 0],
+    ["Claude's replies are invalid twice", ["not json"], 2, "decode_failed", 502, 1],
+    ["Claude declines twice", [new ProviderError("refusal", "bad_reply", { refusal: true, feedback: "context" })], 2, "refused", 422, 1],
+  ] as const)("keeps Claude's answer (no Gemma) when %s", async (_, replies, calls, expected, status, slot) => {
+    const primary = claude([...replies]);
+    const { value: res, events } = await send("it's giving", primary, unused());
+    expect(res.status).toBe(status);
+    expect(await code(res)).toBe(expected);
+    expect(primary.calls).toBe(calls);
+    expect(await rows("ai_daily")).toEqual([]);
+    expect(await personSlots()).toEqual([{ n: slot }]);
+    expect(events.filter((e) => e.event === "decode")).toEqual([expect.objectContaining({ free: "not_limit" })]);
+  });
+
+  it("skips Gemma without a key too: only running out counts", async () => {
+    const { value: res, events } = await send("it's giving", unused(), unused(), { ANTHROPIC_API_KEY: "" } as Partial<Env>);
+    expect(res.status).toBe(503);
+    expect(await code(res)).toBe("model_unavailable");
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ rejected: "config", free: "not_limit" }),
+    ]);
+  });
+
+  it("answers model_unavailable when the credit is used up and Gemma is off", async () => {
+    const { value: res } = await send("it's giving", claude([new ProviderError("402 billing_error", "credit")]), unused(), {
+      MODEL_FALLBACK: "",
+    });
+    expect(res.status).toBe(503);
+    expect(await code(res)).toBe("model_unavailable");
+    expect(await personSlots()).toEqual([{ n: 0 }]);
   });
 });
 

@@ -27,6 +27,7 @@ const SERVER_CODES = Object.keys({
   quota_exhausted: 0,
   model_busy: 0,
   model_unavailable: 0,
+  refused: 0,
   decode_failed: 0,
   storage_limit: 0,
   internal: 0,
