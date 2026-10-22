@@ -6,6 +6,11 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
+  // Run /api/* in Tokyo. Cloudflare serves Korean free-plan traffic from Hong Kong (colo HKG), and
+  // Anthropic refuses requests from there: every Claude call failed with 403 "Request not allowed"
+  // on 2026-10-22 while the same key worked from Korea. Japan is a supported region.
+  "placement": { "region": "aws:ap-northeast-1" },
+
   // The Astro site (dist/) is served as static assets; only /api/* runs this Worker.
   // Static requests are free and don't count as Worker invocations. Run `astro build` first.
   "assets": {
