@@ -1,5 +1,6 @@
-import { PROMPT_VERSION } from "./decode";
-import { type Direction, normalizeInput } from "./text";
+// The .ts extensions let Node run this file with type stripping (scripts/uncache-key.ts imports it).
+import { PROMPT_VERSION } from "./prompt-version.ts";
+import { type Direction, normalizeInput } from "./text.ts";
 
 const encoder = new TextEncoder();
 

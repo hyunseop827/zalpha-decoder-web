@@ -1,8 +1,8 @@
 // Owner commands for popular-list expressions (takedown, all-time ranking): the keys and SQL behind
 // scripts/expressions.mjs, kept here so worker/test/block.test.ts runs the same statements against
-// a test D1. Node runs this file
-// with type stripping, so imports name the .ts file, and nothing past worker/text.ts can be
-// imported (worker/keys.ts pulls in the prompt .md).
+// a test D1. Node runs this file with type stripping, so imports name the .ts file.
+// expressionKeyFor copies expressionKey (worker/keys.ts) from when keys.ts still pulled in the
+// prompt .md, which Node can't load; block.test.ts checks the two agree.
 import { DIRECTIONS, type Direction, normalizeInput } from "../worker/text.ts";
 
 /**

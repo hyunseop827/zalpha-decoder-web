@@ -6,13 +6,8 @@ import type { ModelUsage } from "./providers/types";
 import { type ModelOutput, parseModelOutput } from "./schema";
 import type { Direction } from "./text";
 
-/**
- * Bump when prompts/decode.md, the output schema, or normalizeInput changes; old cache entries
- * are then ignored. 4: normalizeInput stopped merging "1000"/"100", ":)"/":(", "he'll"/"hell".
- * 5: no emoji, no guessed origins, keep hedges, one subject in ko-en, stricter exact_match.
- * 6: five checks up front, meme = the casual meaning in slang, v5's quoted bad examples removed.
- */
-export const PROMPT_VERSION = "6";
+// Bump it in worker/prompt-version.ts when prompts/decode.md, the output schema, or normalizeInput changes.
+export { PROMPT_VERSION } from "./prompt-version";
 
 const LANGUAGE_LINE: Record<Direction, string> = {
   "en-ko": "source: English → target: Korean. Write the renderings and every explanation in Korean (explanations end in ~다).",

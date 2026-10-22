@@ -50,11 +50,10 @@ v6 세 번(34·35·37) → v7a 한 번:
 ## v7b diff (v6 기준)
 
 ```diff
-diff --git a/worker/decode.ts b/worker/decode.ts
-index 0453701..32d7fe6 100644
---- a/worker/decode.ts
-+++ b/worker/decode.ts
-@@ -10,8 +10,9 @@ import type { Direction } from "./text";
+diff --git a/worker/prompt-version.ts b/worker/prompt-version.ts
+--- a/worker/prompt-version.ts
++++ b/worker/prompt-version.ts
+@@ -6,5 +6,6 @@
   * are then ignored. 4: normalizeInput stopped merging "1000"/"100", ":)"/":(", "he'll"/"hell".
   * 5: no emoji, no guessed origins, keep hedges, one subject in ko-en, stricter exact_match.
   * 6: five checks up front, meme = the casual meaning in slang, v5's quoted bad examples removed.
@@ -62,9 +61,6 @@ index 0453701..32d7fe6 100644
   */
 -export const PROMPT_VERSION = "6";
 +export const PROMPT_VERSION = "7";
- 
- const LANGUAGE_LINE: Record<Direction, string> = {
-   "en-ko": "source: English → target: Korean. Write the renderings and every explanation in Korean (explanations end in ~다).",
 diff --git a/worker/prompts/decode.md b/worker/prompts/decode.md
 index 8a29181..e1d7904 100644
 --- a/worker/prompts/decode.md
