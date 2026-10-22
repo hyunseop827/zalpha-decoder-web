@@ -4,7 +4,7 @@
 
 - 언어: 영어 ↔ 한국어. 방향은 입력을 보고 자동으로 정하고, 토글로 바꿀 수 있다.
 - 로그인·히스토리·단어장은 없다. 서버에는 결과 캐시(30일), 표현별 누적·월별 횟수(지우지 않음), 하루가 지나면 지우는 해시(일일 제한·중복 확인용)만 남는다. 입력 문장 원문은 저장하지 않는다.
-- 런타임 비용 0원을 목표로 Cloudflare 무료 플랜 안에서 돈다. 무료 모델이 답하지 못한 요청만 유료 모델(Claude Haiku)로 넘기고, 하루 100회(최악 약 $0.034)로 묶는다([유료 보충](#무료-우선-유료-보충)).
+- 서버는 Cloudflare 무료 플랜 안에서 돈다. 새 문장은 유료 모델(Claude Haiku 5.5)이 먼저 번역하고, Claude가 답하지 못할 때만 무료 모델(Workers AI Gemma)이 대신한다. Claude 호출은 한국 날짜 하루 400회로 묶어서, 다 써도 하루 약 $0.2~0.4다([모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)).
 - 지금은 링크로만 공유하는 베타라서 검색 엔진 노출을 막아 두었다([검색 노출](#검색-노출)).
 
 ## 구조
@@ -31,16 +31,17 @@ package.json      설치 목록과 명령 (dev, check, deploy …)
 POST /api/decode
   입력 정규화 → KV 캐시 조회
     ├ 적중: 바로 응답. 표현 집계는 응답 뒤에, Turnstile 토큰이 유효할 때만 한다.
-    └ 미스: 일시 정지 확인(DAILY_LIMIT·GLOBAL_DAILY_LIMIT가 0이면 503)
+    └ 미스: 일시 정지 확인(DAILY_LIMIT나 주 모델의 상한이 0이면 503)
             → Turnstile 검증
             → D1 1인 일일 제한(한국 날짜, 30회)
-            → D1 전체 일일 상한(UTC 날짜, 모델 호출 400회)
-            → 무료 모델 호출(실패 시 1회 재시도. 재시도도 전체 상한에서 1회를 쓴다)
-            → 무료 쪽이 답하지 못하면(상한, 할당 소진, 두 번 실패) 유료 모델 1회
-              (D1 유료 상한: 한국 날짜, 100회. 재시도는 자리가 하나 더 남을 때만)
+            → 주 모델(MODEL_PROVIDER, 지금 Claude) 호출. 실패하면 1회 재시도
+              (호출마다 그 모델의 D1 상한에서 1회를 먼저 잡는다. Claude는 한국 날짜 400회)
+            → 주 모델이 답하지 못하면(상한, 할당 소진, 두 번 실패, 키 없음)
+              보조 모델(MODEL_FALLBACK, 지금 Workers AI) 1회
+              (Workers AI는 UTC 날짜 400회. 재시도는 자리가 하나 더 남을 때만)
             → KV 저장(30일) + D1 표현 집계 → 응답
 GET  /api/popular   KV의 popular.json
-Cron (매시 정각)     기한이 지난 행 삭제 → 무료·유료 호출 수 로그 → 이번 달 언어별 상위 10개 표현 → popular.json
+Cron (매시 정각)     기한이 지난 행 삭제 → Workers AI·Claude 호출 수 로그 → 이번 달 언어별 상위 10개 표현 → popular.json
 ```
 
 | 저장소 | 키 / 테이블 | 내용 |
@@ -52,8 +53,8 @@ Cron (매시 정각)     기한이 지난 행 삭제 → 무료·유료 호출 �
 | D1 `DB` | `expression_daily` | 예전 날짜별 표현 횟수. `0006`부터 새 코드는 쓰지 않는다. 이전 버전 Worker가 여기에 쓰면(배포 사이 몇 분, 되돌렸을 때) 트리거가 `expression_monthly`로 옮겨 적는다. 남은 행은 90일 뒤 지워지고, 나중 마이그레이션에서 테이블을 지운다 |
 | D1 `DB` | `expression_seen` | 한국 날짜와 "이 사람이 오늘 이 표현을 이미 셌다"는 HMAC 하나. 그날이 끝나면 삭제 |
 | D1 `DB` | `rate_limits` | 한국 날짜별 IP 해시와 새 디코드 횟수. 그날이 끝나면 삭제 |
-| D1 `DB` | `ai_daily` | UTC 날짜별 전체 모델 호출 수 (7일 보관) |
-| D1 `DB` | `paid_daily` | 한국 날짜별 전체 유료 모델 호출 수 (90일 보관) |
+| D1 `DB` | `ai_daily` | UTC 날짜별 전체 Workers AI 호출 수. 주 모델이든 보조 모델이든, 재시도까지 센다 (7일 보관) |
+| D1 `DB` | `paid_daily` | 한국 날짜별 전체 Anthropic(Claude) 호출 수. 주 모델이든 보조 모델이든, 재시도까지 센다 (90일 보관) |
 | D1 `DB` | `blocked_expressions` | 소유자가 인기 목록에서 내린 표현. 키는 `expression_counts`와 같은 표현 해시이고, 되돌릴 수 있게 내릴 때의 표기와 누적 횟수를 함께 둔다. 되돌릴 때까지 지우지 않는다 |
 
 집계와 제한을 KV가 아니라 D1에 두는 이유: KV 무료 플랜은 쓰기가 하루 1,000회라서, 요청마다 쓰면 하루 수백 건에서 막힌다. D1 무료 플랜은 하루 10만 행까지 쓸 수 있고 증가 연산이 원자적이다.
@@ -63,8 +64,9 @@ Cron (매시 정각)     기한이 지난 행 삭제 → 무료·유료 호출 �
 시계를 일부러 두 개 쓴다.
 
 - 한국 날짜(한국 시간 자정에 바뀜): 1인 일일 제한, 표현 집계와 중복 확인, 인기 목록의 달, Cron의 행 삭제. 사용자가 휴대폰에서 보는 "오늘"과 맞춘다.
-- UTC 날짜(한국 시간 오전 9시에 바뀜): 전체 일일 상한(`ai_daily`). Workers AI 무료 할당이 UTC 00:00에 초기화되기 때문이다.
-- 유료 상한(`paid_daily`)은 한국 날짜를 쓴다. 소유자가 유료 비용을 한국 날짜 하루 단위로 보기 때문이다.
+- UTC 날짜(한국 시간 오전 9시에 바뀜): Workers AI 호출 상한(`ai_daily`, `GLOBAL_DAILY_LIMIT`). Workers AI 무료 할당이 UTC 00:00에 초기화되기 때문이다.
+- Claude 호출 상한(`paid_daily`, `PAID_DAILY_LIMIT`)은 한국 날짜를 쓴다. 소유자가 유료 비용을 한국 날짜 하루 단위로 보기 때문이다.
+- 두 상한은 어느 모델이 먼저든 모델별로 센다. 예: 한국 시간 12:00에 Claude 상한이 찼으면 12시간 뒤(한국 자정)에, Workers AI 상한이 찼으면 21시간 뒤(다음 날 09:00)에 풀린다.
 
 ### 입력 정규화
 
@@ -149,7 +151,7 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - `meme.exact_match`가 `false`면 화면에 "딱 맞는 밈은 없어서 가장 가까운 유행 표현"이라고 표시한다.
 - `terms`의 표현이 인기 집계의 단위다([인기 목록](#인기-목록-표현-단위-집계)). 표현이 없는 결과는 집계에 들어가지 않는다.
 
-오류 응답은 `{ "error": { "code", "message" } }` 형식이다. 캐시 미스는 일시 정지 → Turnstile → 1인 일일 제한 → 전체 일일 상한 순서로 확인하고, 유료 보충이 켜져 있으면 무료 쪽이 답하지 못했을 때 유료 상한을 마지막으로 확인한다.
+오류 응답은 `{ "error": { "code", "message" } }` 형식이다. 캐시 미스는 일시 정지 → Turnstile → 1인 일일 제한 → 주 모델의 상한 순서로 확인하고, 주 모델이 답하지 못하면 보조 모델의 상한을 마지막으로 확인한다. 두 모델이 다 답하지 못했을 때 어느 오류가 나가는지는 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 자세히 있다. 아래에서 "지금"은 Claude가 먼저, Workers AI가 보조인 순서다.
 
 | 상태 | code | 뜻 |
 | --- | --- | --- |
@@ -158,13 +160,14 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 | 403 | `forbidden_origin` | `ALLOWED_ORIGINS`에 없는 출처 |
 | 413 | `payload_too_large` | 본문 8KB 초과. `Content-Length`가 8KB를 넘으면 읽지 않고, 없으면 8KB까지만 읽고 끊는다 |
 | 429 | `daily_limit` | 이 사람의 오늘(한국 날짜) 새 디코드 횟수 초과. `retry-after`는 한국 시간 자정까지 남은 초 |
-| 502 | `decode_failed` | 모델 응답이 검증에 실패하고, 재시도도 실패했거나 전체 상한 때문에 재시도하지 못함. 유료 보충이 켜져 있으면, 유료 모델의 응답도 검증에 실패했거나(거절 포함), 무료 모델이 이 입력에서 실패했는데 유료 쪽도 답하지 못한 경우(유료 상한, 장애) |
-| 503 | `new_decodes_paused` | `DAILY_LIMIT` 또는 `GLOBAL_DAILY_LIMIT`가 `0`이라 새 디코드를 멈춤. 캐시 적중은 계속 응답한다 |
-| 503 | `daily_cap_reached` | 오늘(UTC 날짜) 전체 모델 호출이 `GLOBAL_DAILY_LIMIT`에 닿음. `retry-after`는 UTC 자정(한국 시간 오전 9시)까지 남은 초. 이 사람의 일일 제한 1회는 돌려준다. 유료 보충이 켜져 있으면 무료 쪽(상한이나 할당)과 유료 상한(한국 날짜 `PAID_DAILY_LIMIT`)이 모두 찼을 때 나가고, `retry-after`는 둘 중 먼저 풀리는 쪽(한국 시간 자정 또는 오전 9시)까지 남은 초다. 무료 상한이 찬 뒤 유료 모델이 장애·키 오류·속도 제한으로 실패했을 때도 나간다(보충이 없을 때와 같은 응답, `retry-after`는 UTC 자정). 일일 제한 1회는 무료 모델을 부르지 않았고, 유료 모델도 부르지 않았거나 장애·키 오류·속도 제한으로 실패했을 때 돌려준다 |
-| 503 | `quota_exhausted` | Workers AI 무료 처리량 소진 (재시도하지 않음). 유료 보충이 켜져 있으면 유료 모델로 넘기고, 유료 모델이 장애·키 오류·속도 제한으로 실패했을 때만 나간다 |
-| 503 | `model_busy` | 모델 쪽 속도 제한 |
+| 502 | `decode_failed` | 두 모델 모두 답을 내지 못했고, 그중 하나라도 이 입력에 쓸 수 없는 답을 냄(검증 두 번 실패, 거절, 출력이 잘림). 예: Claude가 두 번 다 형식이 틀린 답을 내고 Workers AI는 장애였을 때. 이 사람의 일일 제한 1회는 돌려주지 않는다 |
+| 503 | `new_decodes_paused` | `DAILY_LIMIT`나 주 모델의 상한이 `0`이라 새 디코드를 멈춤. 지금은 `PAID_DAILY_LIMIT`가 주 모델의 상한이다(Workers AI가 먼저면 `GLOBAL_DAILY_LIMIT`). 보조 모델의 상한을 `0`으로 두면 보조만 꺼진다. 캐시 적중은 계속 응답한다 |
+| 503 | `daily_cap_reached` | 주 모델의 상한이 찼고, 보조 모델도 답하지 못함(보조 없음, 키 없음, 상한 `0`, 상한이 참, 무료 할당 소진, 장애·키 오류·속도 제한). Workers AI가 먼저일 때는 무료 할당이 끝났는데 Claude 상한도 찼을 때도 나간다. `retry-after`는 보조 모델도 상한이 찼거나 할당이 끝났으면 둘 중 먼저 풀리는 쪽까지, 아니면 주 모델 상한이 풀릴 때까지 남은 초다. Claude 상한은 한국 시간 자정, Workers AI 상한은 UTC 자정(한국 시간 오전 9시)에 풀린다. 예: 한국 시간 12:00에 두 상한이 모두 찼으면 `retry-after`는 12시간, 05:00이면 4시간. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
+| 503 | `quota_exhausted` | Workers AI가 주 모델일 때만 나간다. Workers AI 무료 처리량이 소진됐고(재시도하지 않음), 보조(Claude)도 답하지 못함(보조 없음, 키 없음, 장애·키 오류·속도 제한). Claude 상한까지 찼으면 `daily_cap_reached`다. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
+| 503 | `model_busy` | 주 모델이 속도 제한(429)으로 답하지 못했고, 보조 모델도 답하지 못함. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
+| 503 | `model_unavailable` | 어느 모델도 답하지 못함. 주 모델 쪽 이유가 장애(5xx, 529, 시간 초과), 요청 거절(키 오류, 크레딧 부족, 없는 모델), 키 없음 중 하나이고, 보조 모델도 답하지 못했다. 화면에는 "지금 번역 모델에 연결하지 못했어요. 잠시 후 다시 시도해 주세요. 이미 번역된 표현은 계속 볼 수 있어요."가 나온다. 2026-10-22 전에는 이 경우 `502 decode_failed`가 나갔다. 이 사람의 일일 제한 1회는 돌려준다(앞선 시도에서 모델이 쓸 수 없는 답을 냈으면 돌려주지 않는다) |
 | 503 | `storage_limit` | 무료 플랜의 하루 D1(읽기 500만 행·쓰기 10만 행) 또는 KV 한도 초과. `retry-after`는 UTC 자정(한국 시간 오전 9시)까지 남은 초. 이때는 캐시 적중과 `/api/popular`도 같은 응답이 나갈 수 있다 |
-| 500 | `internal` | 그 밖의 처리하지 못한 오류(`unhandled` 로그) |
+| 500 | `internal` | 그 밖의 처리하지 못한 오류(`unhandled` 로그). `MODEL_PROVIDER`에 모르는 값이 들어가도 캐시 미스마다 이것이 나간다. 누구의 일일 제한도 쓰기 전에 멈추고, 캐시 적중은 계속 응답한다 |
 
 ### `GET /api/popular`
 
@@ -191,9 +194,10 @@ npm run blocked -- --local   # 로컬 DB에서 실행
   - 표현 중복 확인: `HMAC(IP_HASH_SECRET, 한국 날짜|사람|표현 키)` (`expression_seen`). IP에서 나온 값을 일일 제한 밖에서도 쓰는 것은 스펙과 다른 점이고, 의도한 것이다([인기 목록](#인기-목록-표현-단위-집계)).
 - 두 해시 모두 날짜가 들어가서 날마다 바뀌므로 다른 날짜끼리 이어 볼 수 없다. 그날(한국 날짜)이 끝난 뒤 첫 Cron에 행을 지우므로 길어야 약 25시간 남는다. Cron은 삭제를 인기 목록 갱신보다 먼저 하고 표마다 따로 실행해서, 다른 단계가 실패해도 지난 날짜의 행이 남지 않게 한다.
 - D1에는 입력 문장을 저장하지 않는다(예전 문장 단위 집계 테이블 `term_counts`·`daily_counts`는 `0004`에서 지웠다). 인기 집계에는 모델이 뽑은 표현만 남는다. 번역 결과는 KV에 30일 캐시되고, 그 키는 입력의 해시다.
+- 새 문장(캐시 미스)은 번역하려고 모델에 보낸다. 지금은 먼저 Anthropic API(Claude)로 보낸다. Claude가 답하지 못하면 보조 모델을 부르면서 Cloudflare Workers AI로도 보낸다(Workers AI가 답하지 못해도 보낸 것은 같다). Claude 상한이 찼거나 키가 없을 때는 Claude에 보내지 않고 Workers AI로만 보낸다. 캐시 적중은 어느 모델에도 보내지 않는다. 연락처처럼 보이는 입력도 모델에는 보낸다. 캐시와 집계에만 남기지 않는다.
 - 로그에는 입력 문장을 남기지 않는다. 입력은 키 해시로만 식별한다.
-- 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다. 전체 일일 상한(기본 400회)은 모든 사람의 모델 호출을 합해서 센다. 상한에 걸린 요청은 그 사람의 제한 횟수를 깎지 않는다.
-- `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 캐시 적중과 인기 목록은 계속 나간다. 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 멈추려면 `wrangler.jsonc`도 고친다.
+- 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다. 모델 상한(Claude `PAID_DAILY_LIMIT` 400회, Workers AI `GLOBAL_DAILY_LIMIT` 400회)은 모든 사람의 호출을 모델별로 합해서 센다. 새 디코드가 답 없이 끝나면 그 사람의 제한 횟수 1회를 돌려준다(상한, 할당 소진, 장애, 속도 제한, 키 없음·거절). 다만 어느 시도에서든 모델이 이 입력에 쓸 수 없는 답(형식 오류, 거절, 잘림)을 한 번이라도 냈으면 돌려주지 않는다. 그 답은 과금됐기 때문이다. 그래서 `decode_failed`는 늘 돌려주지 않고, 다른 오류도 앞에 그런 답이 있었으면 돌려주지 않는다.
+- `DAILY_LIMIT`나 주 모델의 상한을 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 지금은 Claude가 주 모델이라 `PAID_DAILY_LIMIT`가 그 상한이다. `PAID_DAILY_LIMIT`를 비우거나 숫자가 아닌 값을 넣어도 `0`으로 읽어서 멈춘다. `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 보조(Workers AI)만 꺼진다. 캐시 적중과 인기 목록은 계속 나간다. 번역은 계속하고 Claude 비용만 멈추려면 `MODEL_PROVIDER`를 `workers-ai`로 바꾼다([모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)). 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 그렇게 두려면 `wrangler.jsonc`도 고친다.
 - 집계는 Turnstile을 통과한 요청만 하고 한 사람이 한 표현을 하루 1번만 올리므로, 스크립트나 반복 입력으로 목록을 밀어 올리기 어렵다. `caution`이 붙은 문장과 연락처처럼 보이는 문장은 집계하지 않는다.
 - Turnstile 토큰은 Cloudflare 검증(siteverify) 통과만으로 받지 않는다. `ALLOWED_ORIGINS`의 호스트 이름에서 풀었고 페이지의 `decode` 동작으로 받은 토큰이어야 한다(실패 이유 `hostname_mismatch`, `action_mismatch`). 사이트 키는 공개값이라 다른 페이지에서도 위젯을 띄울 수 있기 때문이다. 로컬의 테스트 비밀 키는 이 확인을 건너뛴다.
 - 요청 본문은 8KB까지만 읽는다(`413 payload_too_large`).
@@ -212,41 +216,58 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 
 ## 모델
 
-- 기본값: Workers AI `@cf/google/gemma-4-26b-a4b-it`. 이 작업에는 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
-- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v6다(2026-10-20). v6은 프롬프트 맨 앞에 모든 답이 지킬 점검 다섯 가지(뜻 그대로, 세기 그대로, 소리만 옮기지 않기, 유행어는 실제 뜻으로만, 번역 문장에 괄호 메모 넣지 않기)를 두었다. 밈 번역은 캐주얼 번역과 같은 뜻을 유행어로 말하게 했고, v5가 나쁜 예로 인용하던 문구는 뺐다. 그 전 v5(2026-10-19)는 이모지 금지, 근거 없는 유래 금지, 완화 표현 유지 등을 더한 것이다([후속 작업](docs/FOLLOW-UP.md)의 모델 전환 단계). v5·v6 평가 결과와 평가 방법은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다. 아래 실측 표는 v3로 잰 것이고, v6의 호출당 비용은 표 아래 문단에 있다.
+- 모델은 두 개다. 주 모델은 Anthropic Claude Haiku 5.5(`ANTHROPIC_MODEL` = `claude-haiku-5-5`), 보조 모델은 Workers AI `@cf/google/gemma-4-26b-a4b-it`(`WORKERS_AI_MODEL`)다. 순서와 상한은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
+- Gemma는 이 작업에 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
+- 프롬프트: [`worker/prompts/decode.md`](worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/decode.ts`](worker/decode.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 지금은 v6다(2026-10-20). v6은 프롬프트 맨 앞에 모든 답이 지킬 점검 다섯 가지(뜻 그대로, 세기 그대로, 소리만 옮기지 않기, 유행어는 실제 뜻으로만, 번역 문장에 괄호 메모 넣지 않기)를 두었다. 밈 번역은 캐주얼 번역과 같은 뜻을 유행어로 말하게 했고, v5가 나쁜 예로 인용하던 문구는 뺐다. 그 전 v5(2026-10-19)는 이모지 금지, 근거 없는 유래 금지, 완화 표현 유지 등을 더한 것이다([후속 작업](docs/FOLLOW-UP.md)의 모델 전환 단계). v5·v6 평가 결과와 평가 방법은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다. 아래 Workers AI 실측 표는 v3로 잰 것이고, v6의 호출당 neurons는 표 아래 문단에, Claude의 호출당 비용은 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
 - 검증: zod 스키마에 더해, 세 표현과 `why`가 대상 언어로 쓰였는지 검사한다. 실패하면 문제점을 붙여 한 번 더 부른다. `terms`는 실패로 치지 않고 걸러낸다(중복, 원문에 없는 표현, 다른 언어로 쓴 설명).
-- Anthropic으로 바꾸기: `wrangler.jsonc`의 `MODEL_PROVIDER`를 `"anthropic"`으로 바꾸고 `npx wrangler secret put ANTHROPIC_API_KEY`. 모델은 `ANTHROPIC_MODEL`(기본 `claude-haiku-5-5`, 입력 $0.10 / 출력 $0.50 per MTok)이고, 시스템 프롬프트는 프롬프트 캐시를 쓴다. 호출당 비용은 약 $0.00015~0.0004로 **추정**한다(입력 약 2,000·출력 약 250토큰 기준. 낮은 쪽은 시스템 프롬프트가 캐시에서 읽힐 때다. 아직 실측하지 않음). 유료 API이므로 켜기 전에 비용을 확인한다.
+- Claude: 키는 Worker 시크릿 `ANTHROPIC_API_KEY`(`npx wrangler secret put ANTHROPIC_API_KEY`)다. 시스템 프롬프트는 프롬프트 캐시를 쓴다. 모델을 바꾸려면 `ANTHROPIC_MODEL`만 고친다(예: `claude-sonnet-5-5`. 호출당 비용이 Haiku의 10배가 넘는다). 유료 API이므로 모델이나 상한을 바꾸기 전에 비용을 확인한다.
 
-### 무료 우선, 유료 보충
+### 모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)
 
-소유자 결정(2026-10-19): 새 디코드는 무료 모델(Workers AI Gemma)이 먼저 맡고, 무료 쪽이 답하지 못할 때만 유료 모델(Claude Haiku 5.5, `ANTHROPIC_MODEL`)을 부른다. 하루 목표는 합계 500건이다. 무료 400(`GLOBAL_DAILY_LIMIT`, UTC 날짜)에 유료 최대 100(`PAID_DAILY_LIMIT`, 한국 날짜)을 더한다. 두 상한의 날짜 기준이 달라서 "하루 500"은 대략적인 값이다.
+소유자 결정(2026-10-22): 새 문장은 Claude Haiku 5.5(`MODEL_PROVIDER=anthropic`)가 먼저 번역하고, Claude가 답하지 못할 때만 무료 모델 Workers AI Gemma(`MODEL_FALLBACK=workers-ai`)가 대신한다. 2026-10-19부터 이번 전환까지는 반대였다. 무료 모델이 먼저 하고, 무료 쪽이 답하지 못한 요청만 Claude가 하루 100회까지 맡았다. 순서는 변수 두 개로 정하므로 코드를 고치지 않고 바꿀 수 있다.
 
-유료로 넘기는 경우는 세 가지이고, `decode`·`model_call` 로그의 `fallback`에 찍힌다.
+- 상한은 모델별로 센다. 어느 쪽이 먼저든 Claude 호출은 `paid_daily`에 쌓이고 `PAID_DAILY_LIMIT`(400, 한국 날짜)로 묶인다. Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜)로 묶인다. 재시도도 1회로 센다.
+- 부르기 전에 그 모델의 상한에서 1회를 먼저 잡는다(원자적 증가라 동시 요청이 와도 넘지 않는다). 주 모델(`MODEL_PROVIDER`)을 부르고, 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다. 주 모델이 답하지 못하면 보조 모델(`MODEL_FALLBACK`)을 1회 부르고, 보조 상한에 자리가 남으면 재시도도 1회 한다.
+- 키·크레딧·권한·모델 이름 문제로 요청 자체가 거절된 `config` 실패(408·409·429를 뺀 4xx)는 다시 불러도 같으므로 재시도하지 않는다. 결과 검증은 두 모델이 같다.
+- `MODEL_FALLBACK`이 비었거나, 모르는 값이거나, 주 모델과 같으면 보조 모델이 없다.
+- 예전 순서(무료 먼저, Claude 보충)로 되돌리기: `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=anthropic`, `PAID_DAILY_LIMIT=100`.
+- 번역은 계속하고 Claude 비용만 멈추기: 대시보드(Worker → Settings → Variables and Secrets)에서 `MODEL_PROVIDER`만 `workers-ai`로 바꾼다. 그러면 `MODEL_FALLBACK`(`workers-ai`)이 주 모델과 같아져 보조가 없어지고, Claude를 부르지 않는다. `PAID_DAILY_LIMIT`를 `0`으로 두면 지금은 그 값이 주 모델의 상한이라 새 번역이 모두 멈춘다(`new_decodes_paused`). 대시보드 값은 바로 적용되지만 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로, 계속 그렇게 두려면 `wrangler.jsonc`도 고친다.
+
+보조 모델로 넘긴 이유는 `decode`·`model_call` 로그의 `fallback`에 `<주 모델 쪽>_<이유>`로 찍힌다. 앞부분은 주 모델이 Claude면 `paid`, Workers AI면 `free`다. 지금 순서에서 나오는 값은 `paid_cap`과 `paid_failed`다.
 
 | `fallback` | 언제 |
 | --- | --- |
-| `free_cap` | 무료 상한이 이미 찼을 때, 또는 무료 첫 시도가 실패했는데 상한 때문에 재시도할 자리가 없을 때 |
-| `free_quota` | Workers AI가 무료 할당을 다 썼다고 답할 때(`4006`) |
-| `free_failed` | 무료 모델이 두 번 다 실패할 때(검증 실패, 오류, 속도 제한) |
+| `paid_cap`, `free_cap` | 주 모델의 상한이 이미 찼을 때, 또는 첫 시도가 실패했는데 상한 때문에 재시도할 자리가 없을 때 |
+| `free_quota` | Workers AI가 주 모델이고, 무료 할당을 다 썼다고 답할 때(`4006`) |
+| `paid_failed`, `free_failed` | 주 모델이 두 번 다 실패할 때(검증 실패, 오류, 속도 제한), 요청이 거절됐을 때(`config`, 재시도 없음), Claude가 주 모델인데 `ANTHROPIC_API_KEY`가 없을 때 |
 
-- 유료 모델도 부르기 전에 `paid_daily`에서 1회를 먼저 잡는다(무료 상한과 같은 원자적 증가라 동시 요청이 와도 넘지 않는다). 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다. 다만 키·크레딧·권한·모델 이름 문제로 요청 자체가 거절된 `config` 실패(408·409·429를 뺀 4xx)는 다시 불러도 같으므로 재시도하지 않는다. 결과 검증은 무료 모델과 같다.
-- 유료 결과도 같은 KV 캐시에 30일 저장되고, 캐시 항목의 `provider`·`model`에 실제로 답한 모델이 남는다. 캐시 적중은 어느 모델도 부르지 않는다. 1인 일일 제한과 표현 집계는 무료 결과와 똑같이 센다.
-- 넘기지 않는 경우: `MODEL_FALLBACK`이 `anthropic`이 아니거나, `ANTHROPIC_API_KEY`가 없거나, `PAID_DAILY_LIMIT`가 `0`일 때. 응답은 보충이 없을 때와 같다(`daily_cap_reached`, `quota_exhausted`, `decode_failed`, `model_busy`). `decode` 로그의 `paid`에 이유(`off`, `no_key`, `limit_0`)가 찍힌다.
-- 유료 상한까지 찼을 때: 무료 쪽이 상한이나 할당 때문에 닫혀 있으면 `daily_cap_reached`다. 무료 모델이 이 입력에서만 실패했다면 무료 쪽은 아직 열려 있으므로 `decode_failed`나 `model_busy`를 그대로 돌려준다. 로그의 `paid`는 `daily_cap`.
-- 유료 모델도 실패했을 때: 응답이 검증에 실패하거나 거절하면(이 입력의 문제) `decode_failed`다. 장애(5xx, 529, 시간 초과), 키 오류(401, 크레딧 부족 400), 속도 제한(429)은 입력과 상관이 없으므로 보충이 없을 때와 같은 응답을 돌려준다. 무료 상한이 찼으면 `daily_cap_reached`(일일 제한 1회 반환), 무료 할당이 끝났으면 `quota_exhausted`, 무료 모델이 속도 제한이었으면 `model_busy`다. `decode` 로그의 `fallback_failed`에 유료 쪽 실패 종류가 찍힌다.
-- `MODEL_PROVIDER`가 `anthropic`이면 처음부터 유료 모델이 기본이라 보충이 없다. 예전처럼 `GLOBAL_DAILY_LIMIT`(`ai_daily`)로만 묶이고 `PAID_DAILY_LIMIT`는 쓰지 않는다.
-- 유료 보충만 끄려면 `PAID_DAILY_LIMIT`를 `0`으로(또는 `MODEL_FALLBACK`을 빈 값으로) 둔다. 무료 디코드와 캐시는 그대로 돈다. 대시보드에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아간다.
-- 매시 Cron이 `usage` 줄 하나를 남긴다. `free`는 `ai_daily`의 어제·오늘(UTC 날짜), `paid`는 `paid_daily`의 어제·오늘(한국 날짜) 호출 수다. 예: `{"event":"usage","free":{"2026-10-18":398,"2026-10-19":12},"paid":{"2026-10-18":40,"2026-10-19":3}}`
-- 오늘 호출이 상한의 80% 이상이면 같은 정각에 `usage_warning` 줄이 상한마다 하나씩 찍힌다(하루가 바뀔 때까지 매시). 무료 상한은 UTC 날짜(한국 시간 09:00에 초기화), 유료 상한은 한국 날짜로 센다. 예: `{"event":"usage_warning","kind":"free","n":320,"cap":400,"msg":"오늘(UTC 날짜) 무료 모델 호출이 하루 상한의 80% 이상이에요 (320/400). 한국 시간 09:00에 초기화돼요."}`
+- 키가 없을 때: Claude가 주 모델인데 `ANTHROPIC_API_KEY`가 없으면 Claude를 부르지 않는다. `model_skipped` 줄(`provider: "anthropic"`, `reason: "no_key"`, 한국어 `msg`)을 남기고 보조 모델이 답한다.
+- 보조 모델을 부르지 않았을 때: `decode` 줄에 보조 모델 쪽 이름(`free` = Workers AI, `paid` = Claude)으로 이유가 찍힌다. `off`(보조 없음), `no_key`(Claude가 보조인데 키 없음), `limit_0`(보조 상한이 `0`), `daily_cap`(보조 상한도 참). 예: 지금 순서에서 두 상한이 모두 찼으면 `"rejected":"daily_cap","free":"daily_cap"`이다.
+- 두 모델 다 답하지 못했을 때의 응답: 보조 모델이 이 입력에서 실패했을 때(검증 실패, 거절, 출력이 잘림)만 보조 쪽 실패가 응답을 정하고, `decode_failed`가 나간다. 장애, 키 오류, 속도 제한, 상한은 입력과 상관없으므로 주 모델의 실패가 응답을 정한다. 주 모델의 상한이 찼으면 `daily_cap_reached`, 할당이 끝났으면 `quota_exhausted`, 속도 제한이면 `model_busy`, 장애나 키 문제면 `model_unavailable`, 이 입력에서 실패했으면 `decode_failed`다. 주 모델이 상한이나 할당으로 닫혀 있고 보조도 상한이나 할당으로 닫혀 있으면 `daily_cap_reached`다. `decode` 줄의 `fallback_failed`에 보조 쪽 실패 종류가 찍힌다.
+  - 예: 지금 순서에서 Claude가 529로 두 번 실패하고 Workers AI도 장애였으면 `model_unavailable`이다. Claude가 두 번 다 형식이 틀린 답을 냈고 Workers AI가 장애였으면 `decode_failed`다.
+- 일일 제한 반환: 답이 나오지 않았고 어느 모델도 이 입력에 쓸 수 없는 답을 내지 않았으면(상한, 할당, 장애, 속도 제한, 키 없음·거절) 그 사람의 일일 제한 1회를 돌려준다. 시도마다 따로 본다. 예: Claude의 첫 답이 형식이 틀렸고(요금이 나감) 재시도가 529로 끝났으면 응답은 `model_unavailable`이지만 1회는 돌려주지 않는다. 예전에는 무료 모델을 부르지 않았을 때만 돌려줬다.
+- `daily_cap_reached`의 `retry-after`: 보조도 상한이 찼거나 할당이 끝났으면 둘 중 먼저 풀리는 쪽까지, 아니면 주 모델 상한이 풀릴 때까지 남은 초다. 예: 지금 순서에서 한국 시간 12:00에 두 상한이 모두 찼으면 12시간(한국 자정에 Claude 상한이 풀린다), 05:00이면 4시간(09:00에 Workers AI 상한이 풀린다). Claude 상한이 찼고 Workers AI는 할당이 끝났다면(`4006`) 둘 다 닫힌 것으로 보아, 05:00에는 4시간이다. Claude 상한만 찼고 Workers AI는 장애였다면 Claude 상한이 풀리는 한국 자정까지다.
+- 캐시: 어느 모델의 답이든 같은 KV 캐시에 30일 저장되고, 캐시 항목의 `provider`·`model`에 실제로 답한 모델이 남는다. 캐시 키에는 모델 이름이 없다. 그래서 프롬프트 v6을 배포한 2026-10-22 10:49(한국 시간)부터 이번 전환까지 무료 모델이 저장한 답은 최대 30일 동안 그대로 나간다. 다만 Claude가 먼저일 때 보조 무료 모델이 대신 낸 답은 저장하지 않는다(`decode` 줄에 `stored: false`). 같은 문장이 다시 오면 그때 Claude가 답할 수 있고, KV 무료 쓰기(UTC 하루 1,000회)도 아낀다. UTC 하루에는 한국 날짜 이틀의 Claude 상한(400 + 400)이 걸치기 때문에, 보조 답까지 저장하면 1,000회를 넘을 수 있다. Workers AI가 먼저일 때 보조(Claude)가 낸 답은 그대로 저장한다. 캐시 적중은 어느 모델도 부르지 않는다. 1인 일일 제한과 표현 집계는 어느 모델이 답했든 똑같이 센다.
+- 매시 Cron이 `usage` 줄 하나를 남긴다. `free`는 `ai_daily`(Workers AI 호출)의 어제·오늘(UTC 날짜), `paid`는 `paid_daily`(Claude 호출)의 어제·오늘(한국 날짜) 호출 수다. 어느 순서든 뜻이 같다. 예: `{"event":"usage","free":{"2026-10-22":3,"2026-10-23":0},"paid":{"2026-10-22":120,"2026-10-23":8}}`
+- 오늘 호출이 상한의 80% 이상이면 같은 정각에 `usage_warning` 줄이 상한마다 하나씩 찍힌다(하루가 바뀔 때까지 매시). Workers AI 상한(`kind: "free"`)은 UTC 날짜(한국 시간 09:00에 초기화), Claude 상한(`kind: "paid"`)은 한국 날짜로 센다. 예: `{"event":"usage_warning","kind":"paid","n":320,"cap":400,"msg":"오늘(한국 날짜) 유료 모델 호출이 하루 상한의 80% 이상이에요 (320/400). 자정에 초기화돼요."}`
+
+비용(2026-10-22 실측: 43문장 평가 세트, 프롬프트 v6, 로컬, 프롬프트 캐시를 읽은 호출):
+
+| 모델 | 100만 토큰당 가격 (입력 / 출력) | 호출당 비용 | 응답 시간 (중앙값) |
+| --- | --- | --- | --- |
+| Claude Haiku 5.5 (`claude-haiku-5-5`, 지금) | $0.10 / $0.50 | 약 $0.00043 | 5.5초 |
+| Claude Sonnet 5.5 (`claude-sonnet-5-5`) | $2 / $10 | 약 $0.0048 | 4.2초 |
+
+- 시스템 프롬프트는 약 4,500토큰이다. 호출 사이가 5분보다 길면 프롬프트 캐시를 읽지 못하고(입력 가격의 0.1배) 매번 새로 쓴다(1.25배). 그래서 지금처럼 요청이 드문 때에는 Haiku 1회가 약 $0.001, Sonnet 1회가 약 $0.015다.
+- 최악: Haiku로 `PAID_DAILY_LIMIT` 400회를 모두 써도 하루 약 $0.2~0.4(한 달 약 $6~12)다. 재시도도 400회 안에서 세므로 이보다 늘지 않는다. 지금 사용량(하루 새 문장 몇 개)이면 한 달 몇 센트다.
+- 두 상한을 다 써도(호출 800회) 새 문장은 800건 이하라 KV 쓰기(1,000/일)와 D1 쓰기 한도 안이다.
 
 ### 로그
 
 - 어디서 보나: Cloudflare 대시보드 → Workers → `zalpha-decoder-web` → Observability(Logs) 탭. 무료 플랜은 최근 3일치를 보관한다. 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
 - 형식: 이벤트마다 JSON 한 줄이다. 이벤트 이름과 항목 이름은 영어로 둔다(대시보드에서 이 이름으로 검색한다). 주요 이벤트: `decode`, `model_call`, `count`, `usage`, `cleanup`, `popular_rebuilt`.
-- 소유자가 봐야 하는 줄에는 한국어 설명 `msg`가 붙는다: `unhandled`, `storage_limit`, `count_error`, `store_error`, `cleanup_error`, `usage_error`, `popular_error`, `usage_warning`, 그리고 키·크레딧·권한·모델 문제로 거절됐거나(`error: "config"`) 무료 할당이 바닥난(`error: "quota"`) `model_call`. 대시보드에서 `msg`가 있는 줄만 거르면 손볼 일만 보인다.
+- 소유자가 봐야 하는 줄에는 한국어 설명 `msg`가 붙는다: `unhandled`, `storage_limit`, `count_error`, `store_error`, `cleanup_error`, `usage_error`, `popular_error`, `usage_warning`, Claude가 주 모델인데 키가 없어 건너뛴 `model_skipped`, 키·크레딧·권한·모델 문제로 거절됐거나(`error: "config"`) 무료 할당이 바닥난(`error: "quota"`) `model_call`, 그리고 Claude가 장애·과부하·시간 초과·요청 과다로 답하지 않은 `model_call`(`provider: "anthropic"`, `error: "unavailable"` 또는 `"rate_limited"`)이다. 마지막 줄은 대개 Anthropic 쪽 사정이라 고칠 것이 없고, 그동안 보조 모델이 대신 답한다. 대시보드에서 `msg`가 있는 줄만 거르면 살펴볼 줄이 모인다.
 - 알림은 오지 않는다. 대시보드에서 직접 본다(알림은 [후속 작업](docs/FOLLOW-UP.md)의 모니터링 항목).
-
-비용: 2026-10-19 비교 테스트에서 잰 Haiku 5.5 비용은 1건당 약 $0.00034다. 하루 100회를 모두 써도 약 $0.034/일(한 달 약 $1)이 최악이다. 재시도도 100회 안에서 세므로 이보다 늘지 않는다. 하루 500건이어도 KV 쓰기(1,000/일)와 D1 쓰기 한도 안이다.
 
 ## 실측: Workers AI 무료 쿼터로 하루 몇 건인가
 
@@ -262,9 +283,9 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 | 응답 시간 (캐시 미스) | 중앙값 4.9초 (1.7~9.5초) |
 | 응답 시간 (캐시 적중) | 중앙값 5ms |
 
-이 숫자는 캐시 미스(새 입력) 기준이다. 캐시 적중은 neurons를 쓰지 않으므로, 같은 표현을 여러 사람이 찾을수록 하루에 처리하는 요청 수는 늘어난다. 무료 할당은 UTC 00:00(한국 시간 오전 9시)에 초기화된다. 무료 플랜에서 할당을 다 쓰면 추가 과금 없이 `quota_exhausted`가 나간다. 유료 플랜(Workers Paid)에서는 넘는 만큼 과금되므로 주의한다.
+이 숫자는 캐시 미스(새 입력) 기준이다. 캐시 적중은 neurons를 쓰지 않으므로, 같은 표현을 여러 사람이 찾을수록 하루에 처리하는 요청 수는 늘어난다. 무료 할당은 UTC 00:00(한국 시간 오전 9시)에 초기화된다. 무료 플랜에서 할당을 다 쓰면 추가 과금 없이 Workers AI 호출이 `4006`으로 실패한다. 유료 플랜(Workers Paid)에서는 넘는 만큼 과금되므로 주의한다.
 
-이 실측을 바탕으로 전체 일일 상한 `GLOBAL_DAILY_LIMIT`를 400회(UTC 날짜, 재시도 포함)로 둔다. 상한에 닿으면 모델을 부르지 않고 `daily_cap_reached`를 돌려준다. 400은 평균 기준(약 440건)보다 낮지만 최악 기준(약 390건)보다는 높아서, 응답이 길게 나오는 날에는 상한 전에 `quota_exhausted`가 먼저 날 수 있다.
+이 실측을 바탕으로 Workers AI 호출 상한 `GLOBAL_DAILY_LIMIT`를 400회(UTC 날짜, 재시도 포함)로 둔다. 상한에 닿으면 Workers AI를 부르지 않는다. 400은 평균 기준(약 440건)보다 낮지만 최악 기준(약 390건)보다는 높아서, 응답이 길게 나오는 날에는 상한 전에 무료 할당이 먼저 바닥날 수 있다.
 
 프롬프트 v6(2026-10-20)은 입력이 호출당 약 2,390토큰으로 v5(2,258)보다 6% 길다. 평가 세트로 잰 호출당 neurons는 다음과 같다.
 
@@ -272,13 +293,13 @@ npm run blocked -- --local   # 로컬 DB에서 실행
 - 낮게 나온 호출은 43번 중 v5에서 8·9번, v6에서 4·6·13번이었다. 실행 평균(v5 23.7·23.3, v6 25.9·25.4·23.7)은 이 횟수에 따라 오르내렸다.
 - 낮은 호출을 빼고 보면 v5는 약 25.5, v6은 약 26.9로 v6이 약 5% 더 든다. 모든 호출이 26.9라면 무료 할당으로 하루 약 370건이고, 가장 비싼 호출(29.0) 기준으로는 약 345건이다.
 
-그래서 v6에서는 많이 쓰는 날 상한 400에 닿기 전에 무료 할당이 먼저 바닥날 수 있고, 남은 건은 유료 보충(Haiku, 건당 약 $0.0003)으로 넘어간다. 상한을 낮출지는 [후속 작업](docs/FOLLOW-UP.md)에 있다.
+그래서 v6에서는 Workers AI를 많이 부르는 날 상한 400에 닿기 전에 무료 할당이 먼저 바닥날 수 있다. 지금은 Workers AI가 Claude가 답하지 못한 요청만 맡는 보조라서, 할당이 바닥난 뒤에는 그런 요청에 답할 모델이 없다. 상한을 낮출지는 [후속 작업](docs/FOLLOW-UP.md)에 있다.
 
 다른 무료 한도와 비교:
 
 | 한도 (무료 플랜) | 이 서비스의 사용량 | 여유 |
 | --- | --- | --- |
-| Workers AI 10,000 neurons/일 | 미스 1건당 약 22.6(v3). v6은 약 25~27 | **병목**, v3 약 440, v6 약 370~400 미스/일 (`GLOBAL_DAILY_LIMIT` 400으로 묶음) |
+| Workers AI 10,000 neurons/일 | 보조로 부른 호출 1건당 약 22.6(v3), v6은 약 25~27. Claude가 답한 새 문장은 0 | 보조로 하루 약 370~400건 (`GLOBAL_DAILY_LIMIT` 400으로 묶음). 지금 새 문장 수를 먼저 묶는 것은 Claude 상한 `PAID_DAILY_LIMIT` 400(한국 날짜)이다 |
 | KV 쓰기 1,000/일 | 미스 1건당 1 + Cron 24/일 | 약 970 미스/일 |
 | D1 쓰기 100,000행/일 | 미스는 제한 2행, 그리고 요청마다 처음 세는 표현 1개당 3행(표현은 최대 5개, 이미 센 표현은 0행) | 최악(표현 5개 모두 처음) 약 6천 요청/일 |
 | Workers 요청 100,000/일 | `/api/*`만 셈 | 약 10만 요청/일 |
@@ -312,7 +333,9 @@ npm run samples -- --out samples/new-run1.json
 - `--score <파일>`: 저장한 응답을 지금 규칙으로 다시 채점한다. 모델을 부르지 않는다. 규칙이나 문장을 고친 뒤에 쓴다.
 - `--compare <파일>`: 그 파일(전)과 이번 실행(후)을 검사별로 비교한다. 두 번 다 답한 문장만 비교한다.
 - `--out`에 이미 있는 파일을 주면 아무것도 보내지 않고 멈춘다. 할당을 써서 저장한 실행(`v5-run1.json` 등)을 덮어쓰지 않으려는 것이다.
-- 한 번 돌리는 데 무료 할당의 약 10%(약 1,000~1,100 neurons)를 쓴다. 운영 사이트와 같은 할당이라 돌리기 전에 소유자에게 알린다.
+- 로컬은 Workers AI로 돈다(`.dev.vars`의 `MODEL_PROVIDER=workers-ai`). 한 번 돌리는 데 무료 할당의 약 10%(약 1,000~1,100 neurons)를 쓴다. 운영 사이트의 보조 모델과 같은 할당이라 돌리기 전에 소유자에게 알린다.
+- Claude로 돌리면 호출마다 과금된다(43문장 한 번에 Haiku 약 $0.02, Sonnet 약 $0.2). 먼저 소유자에게 묻고, [로컬 개발](#로컬-개발)의 `--var` 방법으로 띄운다. 모델끼리 비교할 때는 모델마다 새 로컬 저장소(`--persist-to`)를 쓴다. 캐시 키에 모델 이름이 없어서, 같은 저장소면 앞 모델의 답이 캐시에서 그대로 나온다.
+- 끝나면 stderr에 어느 모델이 몇 문장에 답했는지 찍힌다(예: `답한 모델: anthropic/claude-haiku-5-5 43개`. `DEBUG_META=1`일 때). Claude 호출이 있었으면 표 아래에 `Claude 호출 N회 예상 비용 약 $…` 줄도 찍힌다. 보조 모델이 답한 문장은 그 전에 실패한 Claude 시도(`meta.primary`)까지 더한다. 실패한 응답(`decode_failed`, `model_unavailable` 등)은 사용량이 없어서 비용에 들어가지 않고, 그 개수를 따로 알려 준다.
 - 결과는 로컬 캐시에 `r:<PROMPT_VERSION>:` 키로 남는다. 프롬프트를 고쳤으면 `PROMPT_VERSION`을 올린다. 같은 프롬프트로 한 번 더 돌릴 때는 `npm run dev`를 끄고 로컬 캐시(`.wrangler/state/v3/kv`)를 지운다. stderr의 HIT/MISS로 확인한다.
 - 같은 프롬프트로 두 번 돌려도 결과가 꽤 다르다(아래 v5는 완전 통과 28문장과 33문장). 프롬프트를 비교할 때는 버전마다 두 번 이상 돌리고 문장별로 본다.
 - 옵션은 `--` 뒤에 쓴다. 모르는 옵션이나 값이 빠진 옵션이면 아무것도 보내지 않고 멈춘다. `--compare` 파일과 저장할 파일이 같아도 멈춘다. `quota_exhausted` 같은 응답이 오면 그 자리에서 멈추고, 그 응답은 채점하지 않는다.
@@ -444,7 +467,7 @@ v5 결과를 보고 프롬프트를 세 방향으로 고쳤다. 방향마다 수
 
 ## 로컬 개발
 
-필요한 것: Node.js 22 이상, Cloudflare 계정. Workers AI는 `wrangler dev`에서도 원격으로 호출되므로 로그인이 필요하고 무료 할당을 쓴다.
+필요한 것: Node.js 22 이상, Cloudflare 계정. 로컬은 Workers AI만 써서 돈이 들지 않는다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`). Workers AI는 `wrangler dev`에서도 원격으로 호출되므로 로그인이 필요하고 무료 할당을 쓴다.
 
 ```bash
 npm ci
@@ -458,9 +481,12 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 - 로컬에서는 Cloudflare가 공개한 Turnstile 테스트 키를 쓴다. 사이트 키는 `1x00000000000000000000AA`, 비밀 키는 `.dev.vars.example`에 있고, 둘 다 항상 통과한다.
 - Cron을 직접 실행(기한이 지난 행 삭제 → `popular.json` 갱신): `curl http://localhost:8787/cdn-cgi/handler/scheduled`. `.dev.vars.example`은 `POPULAR_MIN_COUNT=1`이라, 표현이 한 번만 집계돼도 목록에 나온다.
 - 같은 사람(로컬에서는 모두 같은 IP)이 같은 표현을 다시 찾으면 그날은 더 세지 않는다. 로그의 `count` 줄에서 `counted`와 `already_seen`으로 확인한다. 로컬에서 다시 세려면 로컬 D1의 표시를 지운다: `npx wrangler d1 execute zalpha-decoder --local --command "DELETE FROM expression_seen"`
-- 유료 보충은 로컬에서 꺼 둔다(`.dev.vars.example`의 `MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`). 이 두 줄이 생기기 전에 `.dev.vars`를 복사했다면 직접 추가한다. 없으면 `wrangler.jsonc` 값(`anthropic`, `100`)이 쓰여서, `.dev.vars`에 `ANTHROPIC_API_KEY`가 있으면 로컬에서도 유료 호출이 나갈 수 있다. 테스트는 이 값과 상관없이 보충을 끄고, 켜는 테스트도 가짜 모델만 쓴다.
+- 로컬은 Claude를 부르지 않는다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`). 운영 설정(`wrangler.jsonc`)은 Claude가 먼저라서, `MODEL_PROVIDER` 줄이 없으면 로컬도 그 값을 따른다. `.dev.vars`에 `MODEL_PROVIDER` 줄이 없으면(이 버전 전에 복사한 파일. 2026-10-22 10:47에 push한 `main`의 `.dev.vars.example`에도 이 줄이 없다) `MODEL_PROVIDER=workers-ai` 줄을 직접 추가한다. 없을 때: 2026-10-19 이후 복사한 파일은 `PAID_DAILY_LIMIT=0`이 Claude 상한이 되어 새 디코드가 모두 `new_decodes_paused`로 멈춘다. 그보다 오래된 파일(`PAID_DAILY_LIMIT` 줄 없음)은 `ANTHROPIC_API_KEY`가 있으면 Claude 호출로 과금된다. `PAID_DAILY_LIMIT`가 `0`이 아닌데 키가 없고 `MODEL_FALLBACK`이 비어 있으면 새 디코드가 모두 `model_unavailable`이다.
+- Claude로 돌려 보기(호출마다 과금되므로 먼저 소유자에게 묻는다): `.dev.vars`에 `ANTHROPIC_API_KEY`를 넣고 `npx wrangler dev --var MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:<호출 수>`로 띄운다. 모델을 고르려면 `--var ANTHROPIC_MODEL:<모델 id>`를 더한다. `--var`가 `.dev.vars`보다 우선한다(2026-10-22 확인). `npx wrangler dev`는 사이트를 빌드하지 않으므로 `dist/`가 없으면 `npm run dev`를 한 번 먼저 띄운다.
+- 모델끼리 비교할 때는 모델마다 `--persist-to <새 폴더>`를 붙여 로컬 저장소를 따로 쓴다. 캐시 키에 모델 이름이 없어서, 같은 저장소면 앞 모델의 답이 캐시에서 나온다. 새 폴더에는 먼저 마이그레이션을 적용한다: `npx wrangler d1 migrations apply zalpha-decoder --local --persist-to <폴더>`.
+- 테스트는 `.dev.vars`와 상관없이 Workers AI 먼저, 보조 없음, 키 빈 값으로 돈다(`vitest.config.ts`). Claude 쪽 테스트도 가짜 모델만 쓴다.
 - 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`.
-- 번역 평가 세트 실행: `npm run samples`. 쓰는 법과 옵션은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다. 한 번에 무료 할당의 약 10%를 쓰므로, 돌리기 전에 소유자에게 알린다.
+- 번역 평가 세트 실행: `npm run samples`. 쓰는 법과 옵션은 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다. 한 번에 무료 할당의 약 10%를 쓰므로, 돌리기 전에 소유자에게 알린다. Claude로 돌리면 과금되므로 먼저 묻는다.
 - Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`. 기본 빌드는 검색 노출을 막아 두어서 SEO 점수가 낮게 나온다(의도한 것). SEO까지 보려면 `PUBLIC_ALLOW_INDEXING=true npm run dev`로 빌드한다.
 
 ### 환경 변수
@@ -469,22 +495,22 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 
 | 이름 | 기본값 | 설명 |
 | --- | --- | --- |
-| `MODEL_PROVIDER` | `workers-ai` | `workers-ai` 또는 `anthropic` |
+| `MODEL_PROVIDER` | `anthropic` | 주 모델. `anthropic`(`ANTHROPIC_MODEL`, 키 필요) 또는 `workers-ai`(`WORKERS_AI_MODEL`). 비우면 `workers-ai`. 모르는 값이면 캐시 미스가 모두 500(`internal`)이다. 로컬(`.dev.vars.example`)은 `workers-ai` |
 | `WORKERS_AI_MODEL` | `@cf/google/gemma-4-26b-a4b-it` | Workers AI 모델 |
 | `WORKERS_AI_JSON_MODE` | `off` | `off`, `json_object`, `json_schema` |
-| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic 모델 |
+| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic 모델. 비우면 `claude-haiku-5-5` |
 | `DAILY_LIMIT` | `30` | 한 사람(IPv4 주소, IPv6 `/64`)이 한국 날짜 하루에 할 수 있는 새 디코드 수. `0`이면 새 디코드를 모두 멈춘다(캐시 적중은 계속) |
-| `GLOBAL_DAILY_LIMIT` | `400` | 모든 사람을 합친 UTC 날짜 하루 모델 호출 수(재시도 포함). Workers AI 무료 할당 안에 머물기 위한 값이다. `0`이면 새 디코드를 모두 멈춘다 |
-| `MODEL_FALLBACK` | `anthropic` | 무료 모델이 답하지 못할 때 넘길 유료 모델. `anthropic`(`ANTHROPIC_MODEL`)만 받고, 빈 값이면 끈다. 로컬(`.dev.vars.example`)은 빈 값 |
-| `PAID_DAILY_LIMIT` | `100` | 모든 사람을 합친 한국 날짜 하루 유료 모델 호출 수(재시도 포함). `0`이면 유료 보충을 끈다. 로컬은 `0` |
+| `GLOBAL_DAILY_LIMIT` | `400` | 모든 사람을 합친 UTC 날짜 하루 Workers AI 호출 수(주 모델이든 보조든, 재시도 포함). 무료 할당 안에 머물기 위한 값이다. `0`이면 Workers AI를 부르지 않는다. Workers AI가 주 모델이면 새 디코드가 모두 멈추고, 지금처럼 보조면 보조만 꺼진다 |
+| `MODEL_FALLBACK` | `workers-ai` | 보조 모델. 주 모델이 답하지 못할 때 1회(+재시도 1회) 부를 다른 쪽 모델(`workers-ai` 또는 `anthropic`). 비었거나, 모르는 값이거나, 주 모델과 같으면 보조가 없다. 로컬은 빈 값 |
+| `PAID_DAILY_LIMIT` | `400` | 모든 사람을 합친 한국 날짜 하루 Claude 호출 수(주 모델이든 보조든, 재시도 포함). `0`이면 Claude를 부르지 않는다. 지금처럼 Claude가 주 모델이면 새 디코드가 모두 멈추고, Claude가 보조면 보조만 꺼진다. 로컬은 `0` |
 | `POPULAR_MIN_COUNT` | `3` | 인기 목록에 오르는 최소 그달 합계 |
 | `ALLOWED_ORIGINS` | `https://zalpha-decoder-web.hs827.workers.dev` | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다. 로컬은 `.dev.vars`에서 빈 값으로 덮어써 끈다 |
-| `DEBUG_META` | `0` | `1`이면 응답에 provider·model·토큰·neurons를 넣는다 |
+| `DEBUG_META` | `0` | `1`이면 응답에 provider·model·토큰·neurons를 넣는다. 보조 모델이 답했으면 그 전에 실패한 주 모델의 시도도 `primary`에 넣는다 |
 | `TURNSTILE_SECRET_KEY` | 시크릿 | Turnstile 비밀 키 |
 | `IP_HASH_SECRET` | 시크릿 | 일일 제한 해시와 표현 중복 확인 표시에 쓰는 HMAC 키 |
-| `ANTHROPIC_API_KEY` | 시크릿 | `MODEL_PROVIDER=anthropic`이거나 유료 보충(`MODEL_FALLBACK=anthropic`)을 쓸 때. 만료일 없는 유효한 키 |
+| `ANTHROPIC_API_KEY` | 시크릿 | `MODEL_PROVIDER`나 `MODEL_FALLBACK`이 `anthropic`일 때(지금은 주 모델이라 필요). 만료일 없는 유효한 키. 없으면 Claude를 건너뛰고(`model_skipped`) 보조 모델이 답한다 |
 
-`DAILY_LIMIT`·`GLOBAL_DAILY_LIMIT`는 0 이상의 정수만 받는다. 비우거나 숫자가 아니면 기본값을 쓴다(`0`은 멈춤으로 읽는다). `PAID_DAILY_LIMIT`도 0 이상의 정수만 받지만, 비우거나 숫자가 아니면 `0`(유료 보충 끔)으로 읽는다. 돈이 드는 값이라 잘못 넣었을 때 쓰지 않는 쪽으로 정했다.
+`DAILY_LIMIT`·`GLOBAL_DAILY_LIMIT`는 0 이상의 정수만 받는다. 비우거나 숫자가 아니면 기본값을 쓴다(`0`은 멈춤으로 읽는다). `PAID_DAILY_LIMIT`도 0 이상의 정수만 받지만, 비우거나 숫자가 아니면 `0`으로 읽는다. 돈이 드는 값이라 잘못 넣었을 때 쓰지 않는 쪽으로 정했다. 지금처럼 Claude가 주 모델이면 이때 새 디코드가 모두 멈춘다(`new_decodes_paused`).
 
 `.env`, 또는 Workers Builds의 Build variables(`.env.example` 참고. 모두 공개 값이고 빌드에 들어감):
 
@@ -548,6 +574,15 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 
 저장소 맨 위 폴더에서 실행한다. 아래 "처음 한 번"을 마친 뒤에는, `main`에 push하면 Workers Builds가 배포한다.
 
+### Claude 먼저 버전을 배포하기 전에 (2026-10-22)
+
+이 버전이 배포되면 새 문장은 Claude가 먼저 번역하고, 그때부터 호출마다 과금된다. 새 마이그레이션은 없다(`paid_daily`는 `0003`에 있고 이미 적용했다).
+
+- push하기 전에 운영 Worker에 `ANTHROPIC_API_KEY` 시크릿이 있는지 본다: `npx wrangler secret list`(이름만 나오고 값은 나오지 않는다). 없으면 Claude를 건너뛰고 새 문장을 모두 Workers AI가 답한다(`model_skipped` 줄).
+- 키가 만료·폐기됐거나 크레딧이 없으면 `model_call`에 `error: "config"`와 `msg`가 찍히고, 그 요청은 Workers AI가 대신 답한다(`decode`의 `fallback: "paid_failed"`). 자세한 것은 아래 `0003` 절에 있다.
+- 배포 뒤에도 그 전에 캐시된 답(대부분 무료 모델이 v6로 만든 것)은 최대 30일 그대로 나간다. Claude가 답하는 것은 새 문장뿐이다.
+- 문제가 생기면 대시보드에서 `MODEL_PROVIDER`를 `workers-ai`로 바꾼다. 바로 Claude 호출이 멈추고 Workers AI만 답한다. 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로, 예전 순서로 계속 두려면 `wrangler.jsonc`도 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=anthropic`, `PAID_DAILY_LIMIT=100`으로 고친다.
+
 ### 월별 인기 목록 버전을 배포하기 전에 (마이그레이션 0006)
 
 이 버전은 `migrations/0006_expression_monthly.sql`의 `expression_monthly` 테이블에 월별 횟수를 쌓고, 인기 목록을 여기서 계산한다. 마이그레이션은 지금까지의 `expression_daily`를 달별로 더해서 채워 넣고, 그 뒤로 이전 버전 Worker가 `expression_daily`에 쓰는 횟수도 트리거로 옮겨 적는다. 그래서 마이그레이션을 먼저 적용하고 새 버전이 올라가기까지 몇 분이 걸리거나, 나중에 이전 버전으로 되돌려도 월별 횟수가 빠지지 않는다. Deploy command에 마이그레이션 적용을 넣었다면 push할 때 배포 전에 자동으로 적용된다. 아직 넣지 않았다면 push하기 전에 `npx wrangler d1 migrations apply zalpha-decoder --remote`를 먼저 실행한다.
@@ -574,7 +609,7 @@ npx wrangler d1 migrations apply zalpha-decoder --remote
 
 순서가 바뀌면 무료 모델이 답하지 못한 요청이 `paid_daily`를 찾다가 500(`internal`)으로 실패하고, Cron의 `paid_daily` 정리와 `usage` 줄도 실패한다(다른 정리와 인기 목록 갱신은 계속 돈다). 무료 모델이 답한 요청과 캐시 적중은 영향이 없다. `0003`은 테이블을 추가하기만 해서, 먼저 적용해도 지금 배포된 버전에는 영향이 없다.
 
-`ANTHROPIC_API_KEY`는 Worker 시크릿(`npx wrangler secret put ANTHROPIC_API_KEY`, 또는 대시보드의 Secret 종류)이어야 하고, 만료일이 없는 유효한 키여야 한다. 키가 만료되거나 폐기되면 유료 호출이 401로 실패한다(`model_call` 로그에 `error: "config"`와 `401`, `decode` 로그에 `fallback_failed: "config"`). 크레딧 부족(400·402), 권한 없음(403), 없는 모델(404)도 같은 `config`다. 응답은 보충이 없을 때와 같다(무료 상한이 찼으면 `daily_cap_reached`와 일일 제한 1회 반환, 무료 할당이 끝났으면 `quota_exhausted`). `config` 실패는 다시 시도해도 같으므로 재시도하지 않는다. 실패한 호출도 유료 상한에서 1회를 쓰므로, 한국 날짜로 하루 약 `PAID_DAILY_LIMIT`(100)건 요청 뒤에는 유료 상한이 차서 유료 호출도 멈춘다. Anthropic은 거절한 요청에 요금을 매기지 않는다. 키가 아예 없으면 보충을 건너뛰고 `decode` 로그에 `paid: "no_key"`가 찍힌다.
+`ANTHROPIC_API_KEY`는 Worker 시크릿(`npx wrangler secret put ANTHROPIC_API_KEY`, 또는 대시보드의 Secret 종류)이어야 하고, 만료일이 없는 유효한 키여야 한다. 키가 만료되거나 폐기되면 Claude 호출이 401로 실패한다(`model_call` 로그에 `error: "config"`, `msg`, `401`). 크레딧 부족(400·402), 권한 없음(403), 없는 모델(404)도 같은 `config`다. `config` 실패는 다시 시도해도 같으므로 재시도하지 않는다. 지금 순서(Claude 먼저)에서는 그 요청을 Workers AI가 대신 답한다(`decode` 로그에 `fallback: "paid_failed"`). Workers AI가 먼저일 때는 무료 쪽의 응답이 그대로 나간다(`decode` 로그에 `fallback_failed: "config"`. 무료 상한이 찼으면 `daily_cap_reached`, 무료 할당이 끝났으면 `quota_exhausted`). 실패한 호출도 Claude 상한에서 1회를 쓰므로, 한국 날짜로 하루 `PAID_DAILY_LIMIT`(400)건 뒤에는 상한이 차서 Claude 호출이 멈추고, 그 뒤로는 Workers AI만 답한다(`fallback: "paid_cap"`). Anthropic은 거절한 요청에 요금을 매기지 않는다. 키가 아예 없으면 Claude를 건너뛴다. Claude가 주 모델이면 `model_skipped`(`reason: "no_key"`)와 `fallback: "paid_failed"`, 보조면 `decode` 로그에 `paid: "no_key"`가 찍힌다.
 
 ### 표현 집계 버전을 배포하기 전에 (마이그레이션 0002)
 
@@ -621,7 +656,8 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 - `npx wrangler tail`을 켜 두고 사이트에서 디코드해 본다. 로그에 `decode`(`cache: miss`)와 `model_call`이 찍히는지, 같은 문장을 다시 넣으면 `cache: hit`만 찍히는지 본다.
 - `count` 줄에서 처음 찾은 표현은 `counted`로, 같은 날 다시 찾은 표현은 `already_seen`으로 잡히는지 본다. `caution`이 붙거나 연락처처럼 보이는 문장은 `skipped`가 찍힌다.
 - 정각이 지나면 `/api/popular`의 `generated_at`이 바뀌고, 같은 정각에 `cleanup`과 `popular_rebuilt` 로그가 찍히는지 본다.
-- 같은 정각에 `usage` 줄(어제·오늘 무료·유료 호출 수)이 찍히는지 본다. 유료 모델이 답한 요청은 `decode` 줄에 `provider: "anthropic"`과 `fallback`이 찍힌다.
+- 같은 정각에 `usage` 줄(어제·오늘 Workers AI·Claude 호출 수)이 찍히는지 본다.
+- 새 문장의 `decode` 줄에 `provider: "anthropic"`이 찍히고 `fallback`이 없는지 본다. `model_skipped` 줄이 있으면 키가 없는 것이다. `provider: "workers-ai"`와 `fallback: "paid_failed"`가 계속 보이면 그 앞의 Claude `model_call` 줄의 `error`를 본다. `error: "config"`(msg "AI 요청이 거절됐어요…")면 키·크레딧 문제이고, `error: "unavailable"`이나 `"rate_limited"`(msg "Claude가 응답하지 않았어요…")면 Anthropic 장애·과부하라 기다리면 된다. D1만 볼 때는, Claude를 부르기 전에 `paid_daily`에 1을 먼저 더하므로 키가 틀려도 행이 생긴다는 점에 주의한다.
 - 페이지에 `noindex` 메타가 있는지 본다(링크 공유 베타 동안).
 - 배포 주소에 Lighthouse 모바일을 다시 돌린다. 검색 노출을 막아 둔 동안 SEO 점수가 낮은 것은 의도한 것이다.
 
@@ -641,7 +677,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 
 ## 알려진 한계
 
-- 번역 품질은 무료 모델의 한계를 그대로 따른다. 특히 한국어 밈을 영어로 옮길 때 약하고(예: 추구미를 "my vibe"(내 취향)로, 치맥을 로마자 "chimaek"으로 옮긴다), `exact_match`가 후하게 나올 때가 있다. 문장별로 무엇을 틀리는지는 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있다.
+- 번역 품질은 답한 모델에 따라 다르다. 무료 모델(Gemma)이 답한 문장, 즉 Claude가 답하지 못해 보조가 맡은 문장(저장하지 않는다)과 전환 전에 캐시된 답(최대 30일)은 무료 모델의 한계를 그대로 따른다. 특히 한국어 밈을 영어로 옮길 때 약하고(예: 추구미를 "my vibe"(내 취향)로, 치맥을 로마자 "chimaek"으로 옮긴다), `exact_match`가 후하게 나올 때가 있다. 문장별로 무엇을 틀리는지는 [번역 품질 평가 세트](#번역-품질-평가-세트-43문장)에 있고, 그 표는 모두 Gemma로 잰 것이다. Claude Haiku 5.5로 잰 점수는 [후속 작업](docs/FOLLOW-UP.md)의 "번역 품질"에 있다.
 - 느린 회선의 첫 방문에서는 시스템 글꼴로 보인다. Pretendard를 `font-display: optional`로 불러서, 늦게 도착하면 그 방문에는 쓰지 않는다. `swap`으로 두면 한글 서브셋(약 300KB)이 LCP를 늦춰 모바일 성능 점수가 85까지 떨어졌다.
 - 인기 목록은 노출 전에 사람이 검수하지 않는다. 자동 필터(`caution`, 연락처, 최소 횟수)만 있고, 문제 표현은 보인 뒤에 `npm run block -- "표현"`으로 내린다([표현 내리기](#표현-내리기와-되돌리기)).
 - 집계 단위가 모델이 뽑은 `terms`라서, 모델이 표현을 뽑지 않은 문장(예: 샘플 20번)은 집계에 들어가지 않는다. 모델이 같은 표현을 다르게 잘라 내면(`it's giving`과 `giving`) 따로 센다.
