@@ -247,14 +247,19 @@ export async function handleDecode(
     } catch (err) {
       // D1's daily limit, hit while reserving the retry: index.ts answers it as storage_limit.
       if (isStorageLimitError(err)) throw err;
-      const failed = err instanceof DecodeFailedError ? err : undefined;
+      if (!(err instanceof DecodeFailedError)) {
+        // runDecode turns model and D1 errors into DecodeFailedError, so this is a bug. Log it
+        // instead of letting it pass for a model outage.
+        log("decode_error", { ...logFields, provider: adapter.provider, model: adapter.model, message: String(err).slice(0, 300) });
+        return { called: true, adapter, failed: "unavailable" };
+      }
       return {
         called: true,
         adapter,
-        failed: failed?.kind ?? "unavailable",
-        replied: failed?.replied,
-        usage: failed?.usage,
-        retryAfter: failed?.retryAfter,
+        failed: err.kind,
+        replied: err.replied,
+        usage: err.usage,
+        retryAfter: err.retryAfter,
       };
     }
   };

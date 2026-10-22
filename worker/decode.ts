@@ -1,4 +1,5 @@
 import SYSTEM_PROMPT from "./prompts/decode.md";
+import { isStorageLimitError } from "./http";
 import { log } from "./log";
 import { type ModelAdapter, ProviderError } from "./providers";
 import type { ModelUsage } from "./providers/types";
@@ -56,7 +57,11 @@ export class DecodeFailedError extends Error {
 const MAX_ATTEMPTS = 2;
 
 export interface DecodeOptions {
-  /** Asked before a retry, which is one more model call. False skips it (global daily cap reached). */
+  /**
+   * Asked before a retry, which is one more model call. False skips it (global daily cap reached).
+   * If it throws, D1's daily limit goes up to the caller; any other error is logged (reserve_error)
+   * and the run ends as unavailable.
+   */
   beforeRetry?: () => Promise<boolean>;
 }
 
@@ -80,10 +85,25 @@ export async function runDecode(
   let replied = false;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    if (attempt > 1 && options.beforeRetry && !(await options.beforeRetry())) {
-      log("model_call", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, skipped: "daily_cap" });
-      lastError = new DecodeFailedError("global daily cap reached before the retry", "daily_cap", replied, usage);
-      break;
+    if (attempt > 1 && options.beforeRetry) {
+      let reserved: boolean;
+      try {
+        reserved = await options.beforeRetry();
+      } catch (err) {
+        // D1's daily limit: index.ts answers it as storage_limit.
+        if (isStorageLimitError(err)) throw err;
+        // Any other D1 error isn't the model's fault. Say so, and end like a retry that hit an
+        // outage: the earlier attempt's billed reply still counts.
+        const message = String(err).slice(0, 300);
+        log("reserve_error", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, message });
+        lastError = new DecodeFailedError(`could not reserve a retry slot: ${message}`, "unavailable", replied, usage);
+        break;
+      }
+      if (!reserved) {
+        log("model_call", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, skipped: "daily_cap" });
+        lastError = new DecodeFailedError("global daily cap reached before the retry", "daily_cap", replied, usage);
+        break;
+      }
     }
     const started = Date.now();
     try {

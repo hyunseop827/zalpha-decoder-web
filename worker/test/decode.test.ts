@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type DecodeDeps, handleDecode, parseLimit } from "../handle-decode";
 import { inputKeys } from "../keys";
-import { ProviderError } from "../providers";
+import { type ModelAdapter, ProviderError } from "../providers";
 import { POPULAR_KEY, cleanupExpired, handlePopular, logUsage, rebuildPopular, runCron } from "../popular";
 import { normalizeInput } from "../text";
 import { FakeAdapter, koOutput, koOutputWithTerms } from "./fixtures";
@@ -309,23 +309,45 @@ describe("POST /api/decode", () => {
   });
 
   it("lets D1's daily limit, hit while reserving a retry, through as a storage limit", async () => {
-    let reservations = 0;
-    const limited = new Proxy(env.DB, {
-      get(target, prop) {
-        if (prop !== "prepare") return Reflect.get(target, prop);
-        return (sql: string) => {
-          if (sql.includes("INSERT INTO ai_daily") && ++reservations > 1) {
-            throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
-          }
-          return target.prepare(sql);
-        };
-      },
-    });
+    const limited = failingReservation("ai_daily", "D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
     const adapter = new FakeAdapter(["not json", koOutput()]); // the first reply fails, so a retry is reserved
     await expect(
       decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { DB: limited } as Partial<Env>),
     ).rejects.toThrow("exceeded D1's free tier daily");
     expect(adapter.calls).toBe(1);
+  });
+
+  it("logs another D1 error hit while reserving a retry, and keeps the slot used after a billed reply", async () => {
+    const flaky = failingReservation("ai_daily", "D1_ERROR: Network connection lost.");
+    const adapter = new FakeAdapter(["not json", koOutput()]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { DB: flaky } as Partial<Env>),
+    );
+    expect(res.status).toBe(503);
+    expect(await code(res)).toBe("model_unavailable");
+    expect(adapter.calls).toBe(1);
+    expect(events.filter((e) => e.event === "reserve_error")).toEqual([
+      expect.objectContaining({
+        provider: "workers-ai",
+        attempt: 2,
+        message: expect.stringContaining("Network connection lost"),
+        msg: expect.stringContaining("D1 오류"),
+      }),
+    ]);
+    expect(events.filter((e) => e.event === "decode")).toEqual([expect.objectContaining({ failed: "unavailable" })]);
+    expect(await personSlots()).toEqual([{ n: 1 }]); // the first reply was billed
+  });
+
+  it("gives the slot back when a D1 error stops the retry after an outage", async () => {
+    const flaky = failingReservation("ai_daily", "D1_ERROR: Network connection lost.");
+    const adapter = new FakeAdapter([new ProviderError("upstream 500", "unavailable"), koOutput()]);
+    const { value: res, events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { DB: flaky } as Partial<Env>),
+    );
+    expect(await code(res)).toBe("model_unavailable");
+    expect(adapter.calls).toBe(1);
+    expect(events.filter((e) => e.event === "reserve_error")).toHaveLength(1);
+    expect(await personSlots()).toEqual([{ n: 0 }]);
   });
 
   it("refuses a body over 8KB before parsing it", async () => {
@@ -356,6 +378,20 @@ const code = async (res: Response) => ((await res.json()) as any).error?.code;
 const cachedEntry = async (text: string) =>
   env.CACHE.get<Record<string, unknown>>((await inputKeys("en-ko", normalizeInput(text))).cacheKey, "json");
 const personSlots = async () => (await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results;
+
+/** env.DB, except that every reservation in `table` after the first (the retry's) throws `message`. */
+function failingReservation(table: "ai_daily" | "paid_daily", message: string): D1Database {
+  let reservations = 0;
+  return new Proxy(env.DB, {
+    get(target, prop) {
+      if (prop !== "prepare") return Reflect.get(target, prop);
+      return (sql: string) => {
+        if (sql.includes(`INSERT INTO ${table}`) && ++reservations > 1) throw new Error(message);
+        return target.prepare(sql);
+      };
+    },
+  });
+}
 
 async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; events: Record<string, unknown>[] }> {
   const spy = vi.spyOn(console, "log");
@@ -763,6 +799,50 @@ describe("Anthropic first, Workers AI as the backup", () => {
     expect(res.headers.get("retry-after")).toBeNull();
     expect(primary.calls).toBe(1);
     expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
+  });
+
+  it("lets the free model answer when a D1 error stops Claude's retry, and logs it", async () => {
+    const flaky = failingReservation("paid_daily", "D1_ERROR: Network connection lost.");
+    const primary = claude(["not json", koOutput()]);
+    const backup = new FakeAdapter([koOutput()]);
+    const { value: res, events } = await send("it's giving", primary, backup, { DB: flaky } as Partial<Env>);
+    expect(res.status).toBe(200);
+    expect(primary.calls).toBe(1);
+    expect(backup.calls).toBe(1);
+    expect(events.filter((e) => e.event === "reserve_error")).toEqual([
+      expect.objectContaining({ provider: "anthropic", attempt: 2, msg: expect.stringContaining("보조 모델이 켜져 있으면") }),
+    ]);
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ provider: "workers-ai", fallback: "paid_failed" }),
+    ]);
+  });
+
+  it("logs an unexpected error from a model's turn as decode_error, then lets the free model answer", async () => {
+    // Stands in for a bug: runDecode can't turn a thrown value with no prototype into a message,
+    // so the error escapes it.
+    const broken: ModelAdapter = {
+      provider: "anthropic",
+      model: "fake-claude",
+      generate: async () => {
+        throw Object.create(null);
+      },
+    };
+    const backup = new FakeAdapter([koOutput()]);
+    const d: DecodeDeps = { ...deps(unused(), true, NOW, backup), createAdapter: () => broken };
+    const { value: res, events } = await logged(() => decode({ text: "it's giving", turnstileToken: "t" }, d, {}, FIRST));
+    expect(res.status).toBe(200);
+    expect(backup.calls).toBe(1);
+    expect(events.filter((e) => e.event === "decode_error")).toEqual([
+      expect.objectContaining({
+        provider: "anthropic",
+        model: "fake-claude",
+        message: expect.stringContaining("TypeError"),
+        msg: expect.stringContaining("예상하지 못한 오류"),
+      }),
+    ]);
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ provider: "workers-ai", fallback: "paid_failed" }),
+    ]);
   });
 
   it("skips Claude without a key, tells the owner, and lets the free model answer", async () => {

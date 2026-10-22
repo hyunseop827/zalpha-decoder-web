@@ -27,6 +27,10 @@ describe("log", () => {
       "보조로 부른 Claude",
     );
     expect(line("model_call", { ok: true })).not.toHaveProperty("msg");
+    expect(line("reserve_error", { provider: "anthropic", attempt: 2, message: "boom" }).msg).toContain("D1 오류");
+    expect(line("reserve_error", { provider: "workers-ai", fallback: "paid_failed", attempt: 2 }).msg).toContain("보조 모델의 재시도");
+    expect(line("decode_error", { provider: "anthropic", message: "boom" }).msg).toContain("예상하지 못한 오류");
+    expect(line("decode_error", { provider: "workers-ai", fallback: "paid_failed" }).msg).toContain("보조 모델로");
     expect(line("decode", { cache: "hit" })).toEqual({ event: "decode", cache: "hit" });
   });
 });
