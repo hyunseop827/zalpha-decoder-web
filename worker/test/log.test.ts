@@ -41,6 +41,11 @@ describe("log", () => {
     const failing = line("fallback_warning", { n: 3, paid: 12, cap: 400 }).msg;
     expect(failing).toContain("Claude가 답하지 못해 보조 모델(Gemma)을 3번 불렀어요");
     expect(failing).toContain("model_call");
+    // 00:00-09:00 KST: last night's full cap explains the calls, not a failing Claude.
+    expect(line("fallback_warning", { n: 30, paid: 2, paid_yesterday: 400, cap: 400 }).msg).toContain(
+      "어제(한국 날짜) Claude 하루 상한이 찼어요(400/400)",
+    );
+    expect(line("fallback_warning", { n: 30, paid: 2, paid_yesterday: 12, cap: 400 }).msg).toContain("Claude가 답하지 못해");
     // PAID_DAILY_LIMIT=0 pauses new decodes; earlier backup calls weren't a full cap.
     expect(line("fallback_warning", { n: 3, paid: 0, cap: 0 }).msg).toContain("Claude가 답하지 못해");
   });

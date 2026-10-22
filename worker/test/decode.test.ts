@@ -1287,6 +1287,17 @@ describe("popular cron", () => {
     ]);
     // Workers AI first: those calls are the primary's own.
     expect(await warnings(30, 0, { MODEL_PROVIDER: "workers-ai" })).toEqual([]);
+    // 01:00 KST on 10-19 (still UTC 10-18): the Claude cap filled last night (KST 10-18).
+    const night = new Date("2026-10-18T16:00:00Z");
+    await env.DB.batch([env.DB.prepare("DELETE FROM ai_daily"), env.DB.prepare("DELETE FROM paid_daily")]);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-18', 30)"),
+      env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-10-18', 400), ('2026-10-19', 2)"),
+    ]);
+    const { events } = await logged(() => logUsage({ ...env, ...CLAUDE_FIRST }, night));
+    expect(events.filter((e) => e.event === "fallback_warning")).toEqual([
+      expect.objectContaining({ n: 30, paid: 2, paid_yesterday: 400, msg: expect.stringContaining("어제(한국 날짜)") }),
+    ]);
   });
 
   it("logs a typo in MODEL_PROVIDER as a usage error after the usage line", async () => {

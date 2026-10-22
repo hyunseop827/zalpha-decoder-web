@@ -30,10 +30,16 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
       : `오늘(UTC 날짜) 무료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 한국 시간 09:00에 초기화돼요.`,
   // Anthropic is the primary and Workers AI answered in its place: `n` backup calls this UTC day,
   // `paid`/`cap` this KST day's Claude calls and cap, to tell a full cap from a failing Claude.
-  fallback_warning: (f) =>
-    Number(f.cap) > 0 && Number(f.paid) >= Number(f.cap)
-      ? `Claude 하루 상한이 차서(${f.paid}/${f.cap}) 보조 모델(Gemma)이 대신 답하고 있어요. 오늘(UTC 날짜) Gemma 호출은 ${f.n}번이에요. Claude 상한은 한국 시간 자정에 초기화돼요.`
-      : `오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 ${f.n}번 불렀어요. 그 시각의 model_call·model_skipped 줄을 보세요. error가 config면 키·크레딧·실행 지역 문제, unavailable·rate_limited면 Anthropic 쪽 장애나 요청 과다예요.`,
+  fallback_warning: (f) => {
+    const cap = Number(f.cap);
+    if (cap > 0 && Number(f.paid) >= cap) {
+      return `Claude 하루 상한이 차서(${f.paid}/${f.cap}) 보조 모델(Gemma)이 대신 답하고 있어요. 오늘(UTC 날짜) Gemma 호출은 ${f.n}번이에요. Claude 상한은 한국 시간 자정에 초기화돼요.`;
+    }
+    if (cap > 0 && f.paid_yesterday !== undefined && Number(f.paid_yesterday) >= cap) {
+      return `어제(한국 날짜) Claude 하루 상한이 찼어요(${f.paid_yesterday}/${f.cap}). 지금 센 Gemma 호출 ${f.n}번(UTC 날짜, 어제 한국 시간 09:00부터)에는 그때 Gemma가 대신 답한 호출이 섞여 있어서, 이 줄은 한국 시간 09:00까지 이어져요. 그 뒤에도 Claude가 실패한 model_call 줄이 있으면 그것도 보세요.`;
+    }
+    return `오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 ${f.n}번 불렀어요. 그 시각의 model_call·model_skipped 줄을 보세요. error가 config면 키·크레딧·실행 지역 문제, unavailable·rate_limited면 Anthropic 쪽 장애나 요청 과다예요.`;
+  },
   decode: (f) => {
     if (f.rejected === "forbidden_origin") {
       return "ALLOWED_ORIGINS에 없는 주소에서 온 디코드 요청을 막았어요(403). 우리 사이트 주소라면 wrangler.jsonc의 ALLOWED_ORIGINS에 넣고 배포하세요. 모르는 주소면 그대로 둬도 돼요.";

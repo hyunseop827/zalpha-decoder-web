@@ -85,7 +85,10 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
     // A typo in MODEL_PROVIDER throws here and ends up as usage_error.
     const backupCalls = free[utcDay(now)] ?? 0;
     if (primaryProvider(env) === "anthropic" && backupCalls >= FALLBACK_WARNING_CALLS) {
-      log("fallback_warning", { n: backupCalls, paid: paid[kstDay(now)] ?? 0, cap: paidLimit });
+      // 00:00-09:00 KST the UTC day still holds yesterday evening's calls (KST), so a Claude cap that
+      // filled last night shows up here too.
+      const lastNight = utcDay(now) !== kstDay(now) ? { paid_yesterday: paid[kstDay(yesterday)] ?? 0 } : {};
+      log("fallback_warning", { n: backupCalls, paid: paid[kstDay(now)] ?? 0, ...lastNight, cap: paidLimit });
     }
   } catch (err) {
     log("usage_error", { message: err instanceof Error ? err.message : String(err) });
