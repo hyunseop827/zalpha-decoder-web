@@ -92,7 +92,7 @@ Cron (매시 정각)     기한이 지난 행 삭제 → Workers AI·Claude 호�
 - 목록에서 영구히 빠지는 표현: 표현 자체가 연락처처럼 보일 때(`listable = 0`), 그리고 소유자가 직접 내렸을 때(아래 [표현 내리기](#표현-내리기와-되돌리기)).
 - 집계는 Turnstile을 통과한 요청만 한다. 캐시 적중도 토큰이 유효할 때만 센다.
 - 목록은 달 단위다(소유자 결정 2026-10-19). 매시 Cron이 이번 달(한국 날짜 1일부터 오늘까지) 합계로 영어 표현(`en-ko`)과 한국어 표현(`ko-en`)을 따로 상위 10개씩 고른다. 합계가 `POPULAR_MIN_COUNT`(기본 3)보다 적은 표현은 빠지고, 동점이면 최근에 찾은 표현이 앞에 온다.
-- 항목마다 그달 횟수("87회")를 보여 준다. 1일 새벽처럼 이번 달 항목이 아직 없는 언어는 지난달 목록을 보여 준다. 보이는 목록의 달이 모두 같으면 제목에 그 달을 쓰고("2026년 10월 인기 단어", 소유자 문구), 다르면 제목은 "인기 단어"이고 목록마다 달을 붙인다("한국어 표현 · 2026년 10월"). 항목이 없는 언어의 목록은 숨긴다. 두 언어 모두 항목이 없으면(달 초나 방문이 적을 때) 칸은 그대로 두고 제목 아래에 "아직 집계 중이에요. 여러 번 찾은 표현이 생기면 여기에 올라와요." 한 줄만 보여 준다. `/api/popular`를 불러오지 못하면 칸을 숨긴다.
+- 항목마다 그달 횟수("87회")를 보여 준다. 1일 새벽처럼 이번 달 항목이 아직 없는 언어는 지난달 목록을 보여 준다. 보이는 목록의 달이 모두 같으면 제목에 그 달을 쓰고("2026년 10월 인기 단어", 소유자 문구), 다르면 제목은 "인기 단어"이고 목록마다 달을 붙인다("한국어 표현 · 2026년 10월"). 항목이 없는 언어의 목록은 숨긴다. 두 언어 모두 항목이 없으면(달 초나 방문이 적을 때) 칸은 그대로 두고 제목 아래에 "아직 집계 중이에요. 여러 번 찾은 표현이 생기면 여기에 올라와요." 한 줄만 보여 준다. `/api/popular`를 불러오지 못하면 칸을 숨기고, 넓은 화면에서도 오른쪽 칸을 비워 두지 않고 디코더만 가운데에 둔다.
 - 달마다의 횟수는 `expression_monthly`에 표현마다 한 줄로 쌓이고 지우지 않는다. 매시 갱신은 이 표에서 그달 횟수가 많은 쪽부터 읽으므로(`expression_monthly_rank` 색인) 달 말이 되어도 읽는 행이 늘지 않는다. 나중에 "지난달 인기 표현"도 같은 방법으로 만든다.
 - 표현별 누적 횟수(`expression_counts.total`)는 지우지 않는다(소유자 결정 2026-10-19, 예전에는 90일 동안 안 쓰이면 지웠다). 누적 순위는 `npm run top`으로 본다([운영 명령](#운영-명령)).
 - 화면에서 항목을 누르면 그 표현을 바로 디코드한다. 디코드하는 동안에는 눌러도 반응하지 않는다.
@@ -108,7 +108,7 @@ npm run unblock -- "표현"    # 내린 표현 되돌리기 (횟수 그대로)
 npm run blocked              # 내린 표현 목록
 npm run top                  # 누적 많이 찾은 표현 (언어별 상위 20개)
 npm run blocked -- --local   # 로컬 DB에서 실행
-npm run uncache -- "문장"    # 저장된 번역 한 건 지우기 (다음 방문자 때 새로 번역)
+npm run uncache -- '문장'    # 저장된 번역 한 건 지우기 (지우기 전에 물어본다, 다음 방문자 때 새로 번역)
 ```
 
 ### 저장된 번역 한 건 지우기
@@ -116,16 +116,18 @@ npm run uncache -- "문장"    # 저장된 번역 한 건 지우기 (다음 방�
 잘못된 번역이 KV에 저장되면 30일 동안 그 문장을 넣는 사람 모두에게 같은 번역이 나간다. `PROMPT_VERSION`을 올리면 저장된 문장이 전부 버려져서 문장마다 Claude를 다시 부른다(유료). 한 문장만 고칠 때는 그 문장의 저장분만 지운다.
 
 ```bash
-npm run uncache -- "문장"                     # 사이트가 스스로 고르는 방향
-npm run uncache -- "문장" --direction ko-en   # 방문자가 방향 토글을 바꿔서 번역한 경우
-npm run uncache -- "문장" --local             # npm run dev의 로컬 KV
+npm run uncache -- '문장'                     # 사이트가 스스로 고르는 방향
+npm run uncache -- '문장' --direction ko-en   # 방문자가 방향 토글을 바꿔서 번역한 경우
+npm run uncache:local -- '문장'               # npm run dev의 로컬 KV
 ```
 
+- 문장은 작은따옴표로 감싼다. 큰따옴표 안에서는 zsh가 `!`와 `$`를 바꿔 버린다(예: `"레전드!!"`의 `!!`가 직전 명령으로 바뀐다). 문장에 `'`가 있으면 `'it'\''s'`처럼 쓴다. 문장이 `--`로 시작하면 그대로 적으면 되지만, `--local`처럼 옵션 이름 같은 꼴이면 앞에 띄어쓰기를 하나 넣는다.
 - 문장은 방문자가 넣은 대로 적으면 된다. 앞뒤 공백, 겹친 공백, 대소문자, 문장부호, 반복 글자는 사이트와 같은 규칙([입력 정규화](#입력-정규화))으로 정리해서 같은 키(`r:<PROMPT_VERSION>:<방향>:<해시>`)를 찾는다. 방향을 적지 않으면 사이트처럼 글자를 보고 고른다(`detectDirection`). `--direction`은 `en-ko`(영어→한국어) 또는 `ko-en`(한국어→영어)이다.
+- 배포된 KV에서 지우기 전에는 지울 번역의 캐주얼 문장, 모델, 저장 시각을 보여 주고 "지울까요? [y/N]"를 묻는다. `y`를 넣어야 지운다. 묻지 않고 지우려면 `--yes`를 붙인다. 로컬(`uncache:local`)은 묻지 않는다.
 - 지우면 지운 키, 그 번역의 캐주얼 문장, 모델, 저장 시각을 보여 준다. 다음에 누가 그 문장을 넣으면 Claude를 한 번 새로 부른다(유료 호출 1번, 약 $0.001). 배포된 KV는 사이트에 반영되기까지 1분쯤 걸리고, 그동안은 지운 번역이 나올 수 있다.
 - 저장된 것이 없으면 아무것도 지우지 않고, 반대 방향으로 지우는 명령을 알려 준다. 연락처처럼 보이는 문장과, Claude 대신 무료 보조 모델이 답한 문장은 처음부터 저장하지 않으므로 지울 것이 없다.
 - 빈 문장과 문장부호뿐인 문장은 거절한다. 사이트도 번역하지 않는 입력이다.
-- 기본은 배포된 KV다. `--local`은 `--` 뒤에 붙인다. `--` 앞에 붙이면 npm이 자기 옵션으로 가져가서 배포된 KV에서 지운다. `--direction`을 `--` 앞에 붙이면 거절한다. 그 밖의 옵션도 거절한다.
+- 기본은 배포된 KV다. 로컬은 `npm run uncache:local`을 쓴다. `npm run uncache --local -- '문장'`처럼 `--local`을 `--` 앞에 쓰면 npm이 자기 옵션으로 가져가서 스크립트에 닿지 않는다. 그래도 배포된 KV에서 지우기 전에 묻기 때문에, 그 질문을 보고 알아챌 수 있다. `--direction`을 `--` 앞에 붙이면 거절한다. 모르는 옵션(오타)도 거절한다.
 - 키 계산은 `scripts/uncache-key.ts`에 있고, Worker의 `worker/keys.ts`를 그대로 쓴다. 테스트(`worker/test/uncache.test.ts`)는 그 키에 넣어 둔 번역을 Worker가 캐시에서 내주는지, 지우면 모델을 다시 부르는지 확인한다.
 
 ### 표현 내리기와 되돌리기
@@ -397,11 +399,11 @@ npm run uncache -- "문장" --local             # npm run dev의 로컬 KV
 - `model_call`·`model_skipped`의 `msg`(2026-10-22 저녁에 고침). Claude가 주 모델일 때 기준이다.
   - `config`: "AI 요청이 거절됐어요. API 키·권한·모델 이름·실행 지역을 확인하세요." 크레딧 문제는 이제 이것이 아니라 `credit`이다.
   - `credit`: "Anthropic 크레딧이 떨어졌거나 Console의 월 사용 한도에 닿았어요. Anthropic Console(Plans & Billing, Limits)을 확인하세요. 그동안 새 문장은 보조 모델이 켜져 있고 그 상한이 남아 있으면 보조 모델(Gemma)이 답해요." Claude가 보조일 때(`fallback`이 있는 줄)는 "보조로 부른 Claude의 크레딧이 떨어졌거나 월 사용 한도에 닿았어요. …"다.
-  - `unavailable`: 첫 시도(`attempt: 1`)는 "Claude가 응답하지 않아서(장애·과부하·시간 초과) 한 번 더 불러요." 두 번째(`attempt: 2`)는 "Claude가 두 번 다 응답하지 않았어요(장애·과부하·시간 초과). 방문자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요)."
+  - `unavailable`: 첫 시도(`attempt: 1`)는 "Claude가 응답하지 않아서(장애·과부하·시간 초과) 한 번 더 불러요." 두 번째(`attempt: 2`)는 "Claude가 재시도에서도 응답하지 않았어요(장애·과부하·시간 초과). 방문자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요)."
   - `rate_limited`: "Claude가 요청 한도(429)에 걸렸어요. 보조 모델이 켜져 있으면 보조 모델이 답해요."
   - Claude가 보조일 때의 `unavailable`·`rate_limited`: "보조로 부른 Claude도 응답하지 않았어요(장애·과부하·시간 초과·요청 과다)."
   - `model_skipped`(`reason: "no_key"`): "MODEL_PROVIDER가 anthropic인데 ANTHROPIC_API_KEY가 없어서 Claude를 건너뛰었어요. 지금 운영 설정(MODEL_FALLBACK_ON=limits)에서는 보조 모델도 부르지 않아 새 문장이 모두 실패해요. 키를 바로 넣으세요(npx wrangler secret put ANTHROPIC_API_KEY)."
-  - 예: 2026-10-23 10:00에 Anthropic이 잠깐 529를 냈다고 하자. 한 요청에 "한 번 더 불러요" 줄이 있고 그다음 `attempt: 2` 줄이 `ok: true`면 그 방문자는 답을 받았다. "두 번 다" 줄까지 있으면 '잠시 후 다시'를 받았다.
+  - 예: 2026-10-23 10:00에 Anthropic이 잠깐 529를 냈다고 하자. 한 요청에 "한 번 더 불러요" 줄이 있고 그다음 `attempt: 2` 줄이 `ok: true`면 그 방문자는 답을 받았다. "재시도에서도" 줄까지 있으면 '잠시 후 다시'를 받았다.
 - `decode` 줄의 새 항목(2026-10-22 저녁): `refused: true`는 Claude가 두 번 거절해서 `422 refused`로 끝났다는 뜻이고, `failed: "bad_reply"`와 함께 찍힌다. `free: "not_limit"`은 `limits`라서 Gemma를 부르지 않았다는 뜻이다. 예: `{"event":"decode","key":"…","direction":"en-ko","cache":"miss","failed":"bad_reply","ms":9800,"free":"not_limit","refused":true}`
 - `reserve_error`: 재시도 자리(`ai_daily`나 `paid_daily`)를 D1에 잡다가 오류가 나서 재시도를 건너뛰었다. 모델 장애가 아니라 D1 오류다. 그 모델의 차례는 장애처럼 끝난다(`decode`의 `failed: "unavailable"`). 지금 설정(`limits`)에서는 Gemma를 부르지 않고 `model_unavailable`이다. `MODEL_FALLBACK_ON`이 `any`일 때만 보조 모델이 답한다. `msg`도 그렇게 말한다. 첫 시도가 요금이 나간 쓸 수 없는 답이었으면 그 사람의 1회는 돌려주지 않는다(예전에는 늘 돌려줬다). 항목은 `provider`, `model`, `attempt`(2), `message`(300자까지), 보조 차례면 `fallback`. D1 하루 한도에 닿은 것은 예전처럼 `storage_limit`이다.
 - `decode_error`: 모델 차례에서 예상하지 못한 오류가 났다. 코드 문제일 수 있다. 모델 장애로 처리한다. 보조 모델은 `any`일 때만 답하고, 지금 설정에서는 `model_unavailable`이다. 항목은 `provider`, `model`, `message`. `reserve_error`와 `decode_error`는 평소에는 하나도 없어야 한다.
@@ -827,7 +829,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 - `count` 줄에서 처음 찾은 표현은 `counted`로, 같은 날 다시 찾은 표현은 `already_seen`으로 잡히는지 본다. `caution`이 붙거나 연락처처럼 보이는 문장은 `skipped`가 찍힌다.
 - 정각이 지나면 `/api/popular`의 `generated_at`이 바뀌고, 같은 정각에 `cleanup`과 `popular_rebuilt` 로그가 찍히는지 본다.
 - 같은 정각에 `usage` 줄(어제·오늘 Workers AI·Claude 호출 수)이 찍히는지 본다.
-- 새 문장의 `decode` 줄에 `provider: "anthropic"`이 찍히고 `fallback`이 없는지 본다. `model_skipped` 줄이 있으면 키가 없는 것이다(지금 설정에서는 새 문장이 모두 실패하므로 바로 넣는다). `decode` 줄이 `failed`와 `free: "not_limit"`으로 끝나면 그 앞의 Claude `model_call` 줄의 `error`와 `msg`를 본다. `config`(msg "AI 요청이 거절됐어요…")면 키·권한·실행 지역 문제이고, `unavailable`(msg "Claude가 두 번 다 응답하지 않았어요…")이면 Anthropic 장애·과부하라 기다리면 된다. `provider: "workers-ai"`와 `fallback`이 보이면 Claude가 한도에 닿은 것이다. `paid_credit`이면 크레딧이나 Console 월 사용 한도(msg "Anthropic 크레딧이 떨어졌거나…"), `paid_failed`면 429(msg "Claude가 요청 한도(429)에 걸렸어요…"), `paid_cap`이면 하루 상한이다. D1만 볼 때는, Claude를 부르기 전에 `paid_daily`에 1을 먼저 더하므로 키가 틀려도 행이 생긴다는 점에 주의한다.
+- 새 문장의 `decode` 줄에 `provider: "anthropic"`이 찍히고 `fallback`이 없는지 본다. `model_skipped` 줄이 있으면 키가 없는 것이다(지금 설정에서는 새 문장이 모두 실패하므로 바로 넣는다). `decode` 줄이 `failed`와 `free: "not_limit"`으로 끝나면 그 앞의 Claude `model_call` 줄의 `error`와 `msg`를 본다. `config`(msg "AI 요청이 거절됐어요…")면 키·권한·실행 지역 문제이고, `unavailable`(msg "Claude가 재시도에서도 응답하지 않았어요…")이면 Anthropic 장애·과부하라 기다리면 된다. `provider: "workers-ai"`와 `fallback`이 보이면 Claude가 한도에 닿은 것이다. `paid_credit`이면 크레딧이나 Console 월 사용 한도(msg "Anthropic 크레딧이 떨어졌거나…"), `paid_failed`면 429(msg "Claude가 요청 한도(429)에 걸렸어요…"), `paid_cap`이면 하루 상한이다. D1만 볼 때는, Claude를 부르기 전에 `paid_daily`에 1을 먼저 더하므로 키가 틀려도 행이 생긴다는 점에 주의한다.
 - Claude 429나 거절은 일부러 만들 수 없으니, 생겼을 때 본다.
   - 429: Claude `model_call`이 `error: "rate_limited"`(`attempt` 1만, `retry_after`가 붙을 수 있다)이고, 바로 다음에 Workers AI `model_call`(`fallback: "paid_failed"`)이 와야 한다. Claude의 `attempt` 2는 없어야 한다.
   - 거절: Claude `model_call`이 `error: "bad_reply"`·`message: "refusal"`(토큰 수가 붙는다)이고, 바로 다음에 Claude `attempt` 2가 와야 한다. Workers AI 줄은 없어야 한다. 두 번째도 거절이면 `decode` 줄에 `refused: true`가 있고 응답은 `422 refused`다.
