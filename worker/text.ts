@@ -107,9 +107,12 @@ const DOMAIN = new RegExp(String.raw`\b[\w-]+\.(?:${TLD})\b`, "i");
 const AT = String.raw`(?:\s*[([{<]\s*(?:at|@)\s*[)\]}>]\s*|\s*@\s*|\s+(?:at|골뱅이)\s+)`;
 const DOT = String.raw`(?:\s*[([{<]\s*(?:dot|\.)\s*[)\]}>]\s*|\s+(?:dot|닷|점)\s+|\.)`;
 const OBFUSCATED_EMAIL = new RegExp(String.raw`[\w.+-]+${AT}[\w-]+${DOT}(?:${TLD})\b`, "i");
-// A "." with spaces on both sides counts only after a real "@" ("foo @ gmail . com"): after "at" it
-// is usually a sentence break ("look at this . me too"), and "me@home. me too" has no space before it.
-const SPACED_DOT_EMAIL = new RegExp(String.raw`[\w.+-]+\s*@\s*[\w-]+\s+\.\s+(?:${TLD})\b`, "i");
+// A "." with a space before it counts only after a real "@" ("foo @ gmail . com", "foo@gmail .com"):
+// after "at" it is usually a sentence break ("look at this . me too"), and "me@home. me too" has no
+// space before it. Only endings that aren't everyday words count here, since chat uses "@" for "at"
+// too ("u @ school . me too", "chill@ home . ai is cool").
+const MAIL_TLD = "com|net|org|kr|io|edu|gov";
+const SPACED_DOT_EMAIL = new RegExp(String.raw`[\w.+-]+\s*@\s*[\w-]+\s+\.\s*(?:${MAIL_TLD})\b`, "i");
 // "@my_handle" (3+ characters). An "@" inside an email is left to the email patterns.
 const HANDLE = /(?:^|[^\w@.])@[a-z0-9_.]{3,}/i;
 // Digit groups split by spaces or - . _ / ( ): "010.1234.5678", "(010) 1234_5678", "+82 10 1234 5678".

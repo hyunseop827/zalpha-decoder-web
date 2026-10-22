@@ -114,6 +114,8 @@ describe("looksLikeContactInfo", () => {
     "john@ gmail dot com",
     "john @ gmail . com",
     "john@gmail . com",
+    "john@gmail .com",
+    "연락은 john@gmail .com 으로 주세요",
     "john@gmail 닷 com",
     "john@gmail 점 com",
     "내 메일 john@gmail dot com 으로 보내줘",
@@ -144,6 +146,10 @@ describe("looksLikeContactInfo", () => {
     "he@ the dot party",
     "look at this . me too",
     "good at it . me neither",
+    "u @ school . me too",
+    "studying @ library . me too lol",
+    "where u @ rn . me im home",
+    "chill@ home . ai is cool",
   ])("allows %s", (t) => {
     expect(looksLikeContactInfo(t)).toBe(false);
   });
