@@ -33,4 +33,25 @@ describe("log", () => {
     expect(line("decode_error", { provider: "workers-ai", fallback: "paid_failed" }).msg).toContain("보조 모델로");
     expect(line("decode", { cache: "hit" })).toEqual({ event: "decode", cache: "hit" });
   });
+
+  it("explains a Turnstile failure on our side, not a visitor's", () => {
+    const refused = (turnstile: string) => line("decode", { cache: "miss", rejected: "turnstile", turnstile }).msg;
+    expect(refused("no_secret")).toContain("TURNSTILE_SECRET_KEY가 없어요");
+    expect(refused("missing-input-secret")).toContain("TURNSTILE_SECRET_KEY가 없어요");
+    expect(refused("invalid-input-secret")).toContain("TURNSTILE_SECRET_KEY가 틀렸어요");
+    expect(refused("invalid-input-response,invalid-input-secret")).toContain("TURNSTILE_SECRET_KEY가 틀렸어요");
+    for (const reason of ["network", "siteverify_timeout", "http_503", "http_500", "internal-error"]) {
+      expect(refused(reason)).toContain("Turnstile 확인 서버");
+    }
+    expect(refused("siteverify_timeout")).toContain("5초");
+    const visitorSide = ["missing", "timeout-or-duplicate", "invalid-input-response", "hostname_mismatch", "action_mismatch"];
+    for (const reason of [...visitorSide, "rejected", "http_400"]) expect(refused(reason)).toBeUndefined();
+    // Only a Turnstile refusal: other rejected decodes are left alone here.
+    expect(line("decode", { cache: "miss", rejected: "daily_limit" })).not.toHaveProperty("msg");
+
+    // A hit is still served, but its count waits on the same check.
+    expect(line("count", { cache: "hit", counted: 0, turnstile: "network" }).msg).toContain("집계되지 않아요");
+    expect(line("count", { cache: "hit", counted: 0, turnstile: "missing" })).not.toHaveProperty("msg");
+    expect(line("count", { cache: "miss", counted: 1, turnstile: "ok" })).not.toHaveProperty("msg");
+  });
 });

@@ -1,3 +1,5 @@
+import { SITEVERIFY_TIMEOUT_MS } from "./turnstile";
+
 type Fields = Record<string, unknown>;
 
 /**
@@ -26,6 +28,9 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     f.kind === "paid"
       ? `오늘(한국 날짜) 유료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 자정에 초기화돼요.`
       : `오늘(UTC 날짜) 무료 모델 호출이 하루 상한의 80% 이상이에요 (${f.n}/${f.cap}). 한국 시간 09:00에 초기화돼요.`,
+  // A miss refused by Turnstile, and a hit that went uncounted: only when our side is the problem.
+  decode: (f) => (f.rejected === "turnstile" ? turnstileServerProblem(f.turnstile) : undefined),
+  count: (f) => turnstileServerProblem(f.turnstile),
   model_skipped: (f) =>
     f.reason === "no_key"
       ? "MODEL_PROVIDER가 anthropic인데 ANTHROPIC_API_KEY가 없어서 건너뛰었어요. 보조 모델이 있으면 보조 모델이 답해요."
@@ -43,6 +48,28 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     return undefined;
   },
 };
+
+const TURNSTILE_EFFECT = "그동안 새 문장은 모두 막히고, 캐시된 문장은 나가지만 집계되지 않아요.";
+
+/**
+ * The owner's line for a Turnstile check that failed on our side (the secret, or siteverify not
+ * answering), which refuses every new sentence until fixed. A visitor's own failure ("missing",
+ * "timeout-or-duplicate", "invalid-input-response", "hostname_mismatch", ...) gets none.
+ * siteverify can return several error codes, joined with ",".
+ */
+function turnstileServerProblem(reason: unknown): string | undefined {
+  const codes = String(reason ?? "").split(",");
+  if (codes.some((c) => c === "no_secret" || c === "missing-input-secret")) {
+    return `TURNSTILE_SECRET_KEY가 없어요. npx wrangler secret put TURNSTILE_SECRET_KEY로 넣으세요. ${TURNSTILE_EFFECT}`;
+  }
+  if (codes.includes("invalid-input-secret")) {
+    return `TURNSTILE_SECRET_KEY가 틀렸어요. 대시보드의 Turnstile 위젯 비밀 키와 맞추세요. ${TURNSTILE_EFFECT}`;
+  }
+  if (codes.some((c) => c === "network" || c === "siteverify_timeout" || c === "internal-error" || /^http_5\d\d$/.test(c))) {
+    return `Cloudflare Turnstile 확인 서버가 제대로 답하지 않았어요(연결 실패·서버 오류·${SITEVERIFY_TIMEOUT_MS / 1000}초 시간 초과). ${TURNSTILE_EFFECT}`;
+  }
+  return undefined;
+}
 
 /**
  * One JSON line per event, visible in `wrangler tail` and Workers Logs.

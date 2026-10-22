@@ -58,6 +58,38 @@ describe("verifyTurnstile", () => {
     );
     expect(await verifyTurnstile("token", SECRET, null, EXPECTED)).toEqual({ ok: false, reason: "timeout-or-duplicate" });
   });
+
+  it("gives up on a siteverify that doesn't answer in time, and refuses", async () => {
+    let signal: AbortSignal | undefined;
+    // A siteverify that never answers: only the abort ends the request, as with a real fetch.
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      signal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal?.reason)));
+    });
+    expect(await verifyTurnstile("token", SECRET, null, EXPECTED, 20)).toEqual({ ok: false, reason: "siteverify_timeout" });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("gives up on a siteverify that stalls while sending its body", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const signal = init?.signal ?? undefined;
+      const body = new ReadableStream({
+        start(controller) {
+          signal?.addEventListener("abort", () => controller.error(signal.reason));
+        },
+      });
+      return new Response(body, { headers: { "content-type": "application/json" } });
+    });
+    expect(await verifyTurnstile("token", SECRET, null, EXPECTED, 20)).toEqual({ ok: false, reason: "siteverify_timeout" });
+  });
+
+  it("tells a 5xx and a failed connection apart from a timeout", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("busy", { status: 503 }));
+    expect(await verifyTurnstile("token", SECRET, null, EXPECTED)).toEqual({ ok: false, reason: "http_503" });
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Network connection lost."));
+    expect(await verifyTurnstile("token", SECRET, null, EXPECTED)).toEqual({ ok: false, reason: "network" });
+  });
 });
 
 describe("allowedHostnames", () => {

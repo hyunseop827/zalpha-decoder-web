@@ -5,6 +5,7 @@ import { inputKeys } from "../keys";
 import { type ModelAdapter, ProviderError } from "../providers";
 import { POPULAR_KEY, cleanupExpired, handlePopular, logUsage, rebuildPopular, runCron } from "../popular";
 import { normalizeInput } from "../text";
+import { verifyTurnstile } from "../turnstile";
 import { FakeAdapter, koOutput, koOutputWithTerms } from "./fixtures";
 
 const NOW = new Date("2026-10-18T03:00:00Z"); // KST 2026-10-18 12:00
@@ -121,6 +122,29 @@ describe("POST /api/decode", () => {
     const res = await decode({ text: "no cap" }, deps(adapter, false));
     expect(res.status).toBe(403);
     expect(((await res.json()) as any).error.code).toBe("turnstile_failed");
+    expect(adapter.calls).toBe(0);
+  });
+
+  it("tells the owner when the Turnstile secret is missing, on misses and on uncounted hits", async () => {
+    await say("no cap fr", ["no cap"]);
+    const adapter = new FakeAdapter([new Error("unexpected model call")]);
+    const real: DecodeDeps = { ...deps(adapter), verifyTurnstile };
+    const noSecret = { TURNSTILE_SECRET_KEY: "" };
+    const { value: miss, events } = await logged(() => decode({ text: "something new", turnstileToken: "t" }, real, {}, noSecret));
+    expect(miss.status).toBe(403);
+    expect(events.find((e) => e.event === "decode")).toMatchObject({
+      rejected: "turnstile",
+      turnstile: "no_secret",
+      msg: expect.stringContaining("TURNSTILE_SECRET_KEY가 없어요"),
+    });
+    const hit = await logged(() => decode({ text: "no cap fr", turnstileToken: "t" }, real, {}, noSecret));
+    expect(hit.value.headers.get("x-cache")).toBe("HIT");
+    expect(hit.events.find((e) => e.event === "count")).toMatchObject({
+      cache: "hit",
+      counted: 0,
+      turnstile: "no_secret",
+      msg: expect.stringContaining("집계되지 않아요"),
+    });
     expect(adapter.calls).toBe(0);
   });
 
