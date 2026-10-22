@@ -58,10 +58,19 @@ describe("AnthropicAdapter", () => {
   });
 
   it.each([
-    [401, "authentication_error", "invalid x-api-key"],
     [400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."],
     [402, "billing_error", "Payment required"],
+  ])("calls a %i about credit a credit error, not worth a retry", async (status, type, text) => {
+    const err = await failure(fakeApi([apiError(status, type, text)]).adapter);
+    expect(err.kind).toBe("credit");
+    expect(err.message).toContain(text);
+  });
+
+  it.each([
+    [401, "authentication_error", "invalid x-api-key"],
+    [400, "invalid_request_error", "messages: roles must alternate"],
     [403, "permission_error", "Your API key does not have permission to use the specified resource."],
+    [403, "forbidden", "Request not allowed"], // what a blocked region (Cloudflare's Hong Kong colo) got
     [404, "not_found_error", "model: claude-test"],
   ])("calls a %i a config error", async (status, type, text) => {
     const err = await failure(fakeApi([apiError(status, type, text)]).adapter);
@@ -106,13 +115,15 @@ describe("AnthropicAdapter", () => {
     expect(err.kind).toBe("unavailable");
   });
 
-  it("calls a refusal a bad reply not worth a retry, and keeps its billed usage", async () => {
+  it("calls a refusal a bad reply worth one retry with the site's context, and keeps its billed usage", async () => {
     const err = await failure(fakeApi([message("", "refusal")]).adapter);
     expect(err.kind).toBe("bad_reply");
     expect(err.details).toEqual({
-      noRetry: true,
+      refusal: true,
+      feedback: expect.stringContaining("everyday slang"),
       usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 1000 },
     });
+    expect(err.details.noRetry).toBeUndefined();
   });
 
   it("calls a cut-off reply a bad reply worth a retry with a note, and keeps its billed usage", async () => {
@@ -157,32 +168,49 @@ describe("runDecode with the Anthropic adapter", () => {
     expect(retries).toBe(0); // no second paid slot reserved
   });
 
-  it("does not repeat a refused request, and logs the refusal's billed tokens", async () => {
+  it("asks again once after a refusal, with the site's context, and logs the refusal's billed tokens", async () => {
     const { adapter, bodies } = fakeApi([message("", "refusal"), message(koOutput())]);
-    let retries = 0;
-    const beforeRetry = async () => {
-      retries++;
-      return true;
-    };
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    let err: unknown;
+    let run: Awaited<ReturnType<typeof runDecode>>;
     let lines: Record<string, unknown>[];
     try {
-      err = await runDecode(adapter, "it's giving", "en-ko", {}, { beforeRetry }).catch((e: unknown) => e);
+      run = await runDecode(adapter, "it's giving", "en-ko");
       lines = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(run.attempts).toBe(2);
+    expect(run.usage).toHaveLength(2); // the refusal was billed too
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]!.messages[0].content).not.toContain("declined");
+    expect(bodies[1]!.messages[0].content).toContain("Your previous reply was declined");
+    expect(lines[0]).toEqual(
+      expect.objectContaining({ event: "model_call", attempt: 1, error: "bad_reply", message: "refusal", input_tokens: 1200 }),
+    );
+  });
+
+  it("gives up after a second refusal and marks the failure as refused", async () => {
+    const { adapter, bodies } = fakeApi([message("", "refusal"), message("", "refusal")]);
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    let err: unknown;
+    try {
+      err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
     } finally {
       spy.mockRestore();
     }
     expect(err).toBeInstanceOf(DecodeFailedError);
     const failed = err as DecodeFailedError;
     expect(failed.kind).toBe("bad_reply");
+    expect(failed.refused).toBe(true);
     expect(failed.replied).toBe(true);
-    expect(failed.usage).toEqual([{ input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 1000 }]);
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("makes one call, not two, when the credit is used up", async () => {
+    const { adapter, bodies } = fakeApi([apiError(402, "billing_error", "Payment required"), message(koOutput())]);
+    const err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
+    expect((err as DecodeFailedError).kind).toBe("credit");
     expect(bodies).toHaveLength(1);
-    expect(retries).toBe(0);
-    expect(lines).toEqual([
-      expect.objectContaining({ event: "model_call", error: "bad_reply", message: "refusal", input_tokens: 1200, output_tokens: 300 }),
-    ]);
   });
 
   it("retries a cut-off reply with a note to keep it short", async () => {

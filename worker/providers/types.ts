@@ -34,21 +34,25 @@ export interface ProviderErrorDetails {
   noRetry?: boolean;
   /** Seconds the provider asked us to wait (its retry-after), when it said. */
   retryAfter?: number;
-  /** Sent with the retry as the previous answer's issue (Claude's reply was cut off at max_tokens). */
+  /** Sent with the retry as the previous answer's issue (Claude's reply was cut off or declined). */
   feedback?: string;
+  /** The model declined to answer (Claude's refusal stop reason). */
+  refusal?: boolean;
   /** The call was billed although its reply is unusable (refused, cut off). */
   usage?: ModelUsage;
 }
 
 /**
  * `quota` = provider says the daily/free allocation is used up; retrying won't help.
- * `config` = the provider rejected the request itself (bad key, no permission, no credit, unknown
- * model); every call fails the same way until the deployment is fixed, so it isn't retried either.
+ * `credit` = the paid account is out of credit (Anthropic billing); not retried until it is topped up.
+ * `config` = the provider rejected the request itself (bad key, no permission, unknown model,
+ * blocked region); every call fails the same way until the deployment is fixed, so it isn't
+ * retried either.
  */
 export class ProviderError extends Error {
   constructor(
     message: string,
-    readonly kind: "quota" | "config" | "rate_limited" | "unavailable" | "bad_reply",
+    readonly kind: "quota" | "credit" | "config" | "rate_limited" | "unavailable" | "bad_reply",
     readonly details: ProviderErrorDetails = {},
   ) {
     super(message);

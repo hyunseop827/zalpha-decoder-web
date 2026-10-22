@@ -48,6 +48,8 @@ export class DecodeFailedError extends Error {
     readonly usage: ModelUsage[] = [],
     /** Seconds the provider asked us to wait (Claude's 429 retry-after), when it said. */
     readonly retryAfter?: number,
+    /** The last attempt was declined by the model (Claude's refusal), after the retry with context. */
+    readonly refused = false,
   ) {
     super(message);
     this.name = "DecodeFailedError";
@@ -67,9 +69,9 @@ export interface DecodeOptions {
 
 /**
  * One model call, plus one retry if the call fails or the reply fails validation. No retry when
- * it would fail the same way: quota used up, request rejected (config), or the provider says not
- * to (Claude's 429 or refusal). The retry carries the reply's issues, or the provider's feedback
- * (Claude's reply cut off at max_tokens).
+ * it would fail the same way: quota or credit used up, request rejected (config), or the provider
+ * says not to (Claude's 429). The retry carries the reply's issues, or the provider's feedback
+ * (Claude's reply cut off at max_tokens, or declined: the retry adds the site's context).
  */
 export async function runDecode(
   adapter: ModelAdapter,
@@ -145,8 +147,8 @@ export async function runDecode(
       if (kind === "bad_reply") replied = true;
       // Without feedback the retry is the same request as before (after a thrown bad_reply).
       if (details.feedback) issues = [details.feedback];
-      lastError = new DecodeFailedError(message, kind, replied, usage, details.retryAfter);
-      if (kind === "quota" || kind === "config" || details.noRetry) break;
+      lastError = new DecodeFailedError(message, kind, replied, usage, details.retryAfter, details.refusal === true);
+      if (kind === "quota" || kind === "credit" || kind === "config" || details.noRetry) break;
     }
   }
   throw lastError ?? new DecodeFailedError("no attempts made", "unavailable");

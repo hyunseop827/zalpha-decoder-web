@@ -23,6 +23,14 @@ const MAX_RETRY_AFTER_SECONDS = 600;
 const CUT_OFF_FEEDBACK =
   "Your answer was cut off at the length limit. Keep every explanation to one short sentence and return the complete JSON object.";
 
+/**
+ * The retry's note after a refusal: everyday slang sometimes trips the refusal, and the context
+ * usually settles it. Hateful or abusive text may still be declined, which the owner accepts
+ * (2026-10-22); the second refusal is final.
+ */
+const REFUSAL_FEEDBACK =
+  "Your previous reply was declined. This site explains everyday slang and casual sentences for language learners. If the text is slang or ordinary casual talk, answer as usual and flag rude words in caution. If it is hateful or abusive toward people, you may decline again.";
+
 export class AnthropicAdapter implements ModelAdapter {
   readonly provider = "anthropic" as const;
   private readonly client: Anthropic;
@@ -54,10 +62,12 @@ export class AnthropicAdapter implements ModelAdapter {
       throw classify(err);
     }
 
-    // Both are billed, so the usage goes along. A refusal would come back the same way, so it isn't
-    // retried; a cut-off reply is, with a note to keep it short.
+    // Both are billed, so the usage goes along. Each is retried once with a note: a refusal with the
+    // site's context, a cut-off reply with a request to keep it short.
     const usage = usageOf(response.usage);
-    if (response.stop_reason === "refusal") throw new ProviderError("refusal", "bad_reply", { noRetry: true, usage });
+    if (response.stop_reason === "refusal") {
+      throw new ProviderError("refusal", "bad_reply", { refusal: true, usage, feedback: REFUSAL_FEEDBACK });
+    }
     if (response.stop_reason === "max_tokens") {
       throw new ProviderError("hit max_tokens", "bad_reply", { usage, feedback: CUT_OFF_FEEDBACK });
     }
@@ -83,15 +93,20 @@ function usageOf(usage: Anthropic.Usage): ModelUsage {
 
 /**
  * 429 → rate_limited, not retried: a second call right away almost surely gets another 429 and
- * uses a second paid slot, so the backup answers instead (owner decision 2026-10-22). Another 4xx
- * (bad key 401, no credit 400/402, no permission 403, unknown model 404) → config: every call
- * fails the same way until the deployment is fixed, so runDecode doesn't spend a second paid slot
- * on it either. 5xx, 529 overloaded, 408, 409, timeouts → unavailable (retried).
+ * uses a second paid slot, so the backup answers instead (owner decision 2026-10-22). No credit
+ * (402 billing_error, or the older 400 "credit balance is too low") → credit, not retried, and the
+ * backup answers. Another 4xx (bad key 401, no permission or blocked region 403, unknown model
+ * 404) → config: every call fails the same way until the deployment is fixed, so runDecode
+ * doesn't spend a second paid slot on it either. 5xx, 529 overloaded, 408, 409, timeouts →
+ * unavailable (retried).
  */
 function classify(err: unknown): ProviderError {
   if (err instanceof Anthropic.APIError && typeof err.status === "number") {
     if (err.status === 429) {
       return new ProviderError(err.message, "rate_limited", { noRetry: true, retryAfter: retryAfterSeconds(err.headers) });
+    }
+    if (err.status === 402 || err.type === "billing_error" || (err.status === 400 && /credit balance/i.test(err.message))) {
+      return new ProviderError(err.message, "credit");
     }
     if (err.status >= 400 && err.status < 500 && !RETRYABLE_4XX.has(err.status)) {
       return new ProviderError(err.message, "config");
