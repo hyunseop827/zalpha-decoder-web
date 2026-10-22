@@ -595,12 +595,22 @@ textarea:focus-visible {
   font-size: 17px;
 }
 
+.pop-note {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
 /* minmax(0, 1fr): the rows' full width must not stretch the page sideways. */
 .pop-lists {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 12px;
+}
+
+.pop-lists:empty {
+  display: none;
 }
 
 .pop-group h3 {

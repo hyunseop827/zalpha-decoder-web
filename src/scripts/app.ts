@@ -25,6 +25,9 @@ interface PopularResponse {
 }
 
 const POPULAR_LIST_NAME: Record<Direction, string> = { "en-ko": "영어 표현", "ko-en": "한국어 표현" };
+const POPULAR_NOTE = "많이 찾은 순서예요. 누르면 바로 디코드해요.";
+// No expression has reached POPULAR_MIN_COUNT this month yet (the first days of a month, or a quiet site).
+const POPULAR_EMPTY = "아직 집계 중이에요. 여러 번 찾은 표현이 생기면 여기에 올라와요.";
 
 const MAX_CHARS = 200;
 const STYLES: Style[] = ["formal", "casual", "meme"];
@@ -99,6 +102,7 @@ const termsTitle = $("terms-title");
 const termsList = $("terms-list");
 const popular = $("popular");
 const popularTitle = $("popular-title");
+const popularNote = $("popular-note");
 const popularLists = $("popular-lists");
 const themeToggle = $<HTMLButtonElement>("theme-toggle");
 const turnstileBox = $("turnstile");
@@ -512,13 +516,16 @@ async function loadPopular() {
   } catch {
     return;
   }
-  const lists = (data.lists ?? []).filter((list) => list.items?.length);
-  if (!lists.length) return;
+  const all = data.lists ?? [];
+  const lists = all.filter((list) => list.items?.length);
   // "2026년 10월 인기 표현" when both lists are from the same month; early in a month one language
-  // can still show last month's list, so then each list names its own month.
-  const months = new Set(lists.map((list) => list.month));
-  const shared = months.size === 1 ? lists[0]!.month : null;
+  // can still show last month's list, so then each list names its own month. With nothing to list
+  // yet, the panel still shows (its column would otherwise sit empty on wide screens) with a short
+  // line instead, titled with the month the server is counting.
+  const months = new Set((lists.length ? lists : all).map((list) => list.month));
+  const shared = months.size === 1 ? [...months][0]! : null;
   popularTitle.textContent = shared ? `${monthLabel(shared)} 인기 표현` : "인기 표현";
+  popularNote.textContent = lists.length ? POPULAR_NOTE : POPULAR_EMPTY;
   popularLists.replaceChildren(
     ...lists.map((list) => {
       const group = document.createElement("section");
