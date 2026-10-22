@@ -63,7 +63,8 @@ export interface DecodeOptions {
 /**
  * One model call, plus one retry if the call fails or the reply fails validation. No retry when
  * it would fail the same way: quota used up, request rejected (config), or the provider says not
- * to (Claude's 429).
+ * to (Claude's 429 or refusal). The retry carries the reply's issues, or the provider's feedback
+ * (Claude's reply cut off at max_tokens).
  */
 export async function runDecode(
   adapter: ModelAdapter,
@@ -107,6 +108,8 @@ export async function runDecode(
       const kind = err instanceof ProviderError ? err.kind : "unavailable";
       const details = err instanceof ProviderError ? err.details : {};
       const message = err instanceof Error ? err.message : String(err);
+      // A refused or cut-off reply was billed: its tokens count like any other reply's.
+      if (details.usage) usage.push(details.usage);
       log("model_call", {
         ...logFields,
         provider: adapter.provider,
@@ -117,8 +120,11 @@ export async function runDecode(
         error: kind,
         message: message.slice(0, 300),
         retry_after: details.retryAfter,
+        ...details.usage,
       });
       if (kind === "bad_reply") replied = true;
+      // Without feedback the retry is the same request as before (after a thrown bad_reply).
+      if (details.feedback) issues = [details.feedback];
       lastError = new DecodeFailedError(message, kind, replied, usage, details.retryAfter);
       if (kind === "quota" || kind === "config" || details.noRetry) break;
     }

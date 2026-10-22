@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DecodeFailedError, runDecode } from "../decode";
 import { ProviderError } from "../providers";
 import { AnthropicAdapter } from "../providers/anthropic";
@@ -106,9 +106,21 @@ describe("AnthropicAdapter", () => {
     expect(err.kind).toBe("unavailable");
   });
 
-  it("calls a refusal or a cut-off reply a bad reply", async () => {
-    expect((await failure(fakeApi([message("", "refusal")]).adapter)).kind).toBe("bad_reply");
-    expect((await failure(fakeApi([message("{", "max_tokens")]).adapter)).kind).toBe("bad_reply");
+  it("calls a refusal a bad reply not worth a retry, and keeps its billed usage", async () => {
+    const err = await failure(fakeApi([message("", "refusal")]).adapter);
+    expect(err.kind).toBe("bad_reply");
+    expect(err.details).toEqual({
+      noRetry: true,
+      usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 1000 },
+    });
+  });
+
+  it("calls a cut-off reply a bad reply worth a retry with a note, and keeps its billed usage", async () => {
+    const err = await failure(fakeApi([message("{", "max_tokens")]).adapter);
+    expect(err.kind).toBe("bad_reply");
+    expect(err.details.noRetry).toBeUndefined();
+    expect(err.details.feedback).toContain("cut off");
+    expect(err.details.usage).toEqual({ input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 1000 });
   });
 });
 
@@ -143,6 +155,46 @@ describe("runDecode with the Anthropic adapter", () => {
     expect((err as DecodeFailedError).retryAfter).toBe(12);
     expect(bodies).toHaveLength(1);
     expect(retries).toBe(0); // no second paid slot reserved
+  });
+
+  it("does not repeat a refused request, and logs the refusal's billed tokens", async () => {
+    const { adapter, bodies } = fakeApi([message("", "refusal"), message(koOutput())]);
+    let retries = 0;
+    const beforeRetry = async () => {
+      retries++;
+      return true;
+    };
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    let err: unknown;
+    let lines: Record<string, unknown>[];
+    try {
+      err = await runDecode(adapter, "it's giving", "en-ko", {}, { beforeRetry }).catch((e: unknown) => e);
+      lines = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(err).toBeInstanceOf(DecodeFailedError);
+    const failed = err as DecodeFailedError;
+    expect(failed.kind).toBe("bad_reply");
+    expect(failed.replied).toBe(true);
+    expect(failed.usage).toEqual([{ input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 1000 }]);
+    expect(bodies).toHaveLength(1);
+    expect(retries).toBe(0);
+    expect(lines).toEqual([
+      expect.objectContaining({ event: "model_call", error: "bad_reply", message: "refusal", input_tokens: 1200, output_tokens: 300 }),
+    ]);
+  });
+
+  it("retries a cut-off reply with a note to keep it short", async () => {
+    const { adapter, bodies } = fakeApi([message("{", "max_tokens"), message(koOutput())]);
+    const run = await runDecode(adapter, "it's giving", "en-ko");
+    expect(run.attempts).toBe(2);
+    expect(run.output).toEqual(koOutput());
+    expect(run.usage).toHaveLength(2); // the cut-off reply was billed too
+    expect(bodies[0]!.messages[0].content).not.toContain("rejected");
+    const retry = bodies[1]!.messages[0].content;
+    expect(retry).toContain("Your previous answer was rejected:");
+    expect(retry).toContain("- Your answer was cut off at the length limit.");
   });
 
   it("retries a reply over a length limit the API doesn't enforce, with the issue as feedback", async () => {

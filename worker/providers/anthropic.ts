@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { ModelOutputSchema } from "../schema";
-import { type ModelAdapter, type ModelReply, type ModelRequest, ProviderError } from "./types";
+import { type ModelAdapter, type ModelReply, type ModelRequest, type ModelUsage, ProviderError } from "./types";
 
 // Only the JSON schema goes to the API, which drops what it doesn't enforce (string lengths, max
 // items). Replies come back as text and parseModelOutput checks the full schema in runDecode, so a
@@ -10,11 +10,18 @@ import { type ModelAdapter, type ModelReply, type ModelRequest, ProviderError } 
 const { type, schema } = zodOutputFormat(ModelOutputSchema);
 const OUTPUT_FORMAT = { type, schema };
 
-/** 4xx statuses worth one more try. 429 has its own rule (classify); every other 4xx is the request itself being refused. */
+/**
+ * 4xx statuses worth one more try. 429 has its own rule (classify); every other 4xx is the
+ * request itself being refused.
+ */
 const RETRYABLE_4XX = new Set([408, 409]);
 
 /** The longest 429 retry-after passed on to the page (10 minutes). */
 const MAX_RETRY_AFTER_SECONDS = 600;
+
+/** The retry's note after a reply cut off at max_tokens; without it the retry is the same request. */
+const CUT_OFF_FEEDBACK =
+  "Your answer was cut off at the length limit. Keep every explanation to one short sentence and return the complete JSON object.";
 
 export class AnthropicAdapter implements ModelAdapter {
   readonly provider = "anthropic" as const;
@@ -47,22 +54,31 @@ export class AnthropicAdapter implements ModelAdapter {
       throw classify(err);
     }
 
-    if (response.stop_reason === "refusal") throw new ProviderError("refusal", "bad_reply");
-    if (response.stop_reason === "max_tokens") throw new ProviderError("hit max_tokens", "bad_reply");
+    // Both are billed, so the usage goes along. A refusal would come back the same way, so it isn't
+    // retried; a cut-off reply is, with a note to keep it short.
+    const usage = usageOf(response.usage);
+    if (response.stop_reason === "refusal") throw new ProviderError("refusal", "bad_reply", { noRetry: true, usage });
+    if (response.stop_reason === "max_tokens") {
+      throw new ProviderError("hit max_tokens", "bad_reply", { usage, feedback: CUT_OFF_FEEDBACK });
+    }
 
     return {
       output: response.content
         .filter((b) => b.type === "text")
         .map((b) => b.text)
         .join(""),
-      usage: {
-        input_tokens: response.usage.input_tokens,
-        output_tokens: response.usage.output_tokens,
-        cache_read_input_tokens: response.usage.cache_read_input_tokens ?? undefined,
-        cache_creation_input_tokens: response.usage.cache_creation_input_tokens ?? undefined,
-      },
+      usage,
     };
   }
+}
+
+function usageOf(usage: Anthropic.Usage): ModelUsage {
+  return {
+    input_tokens: usage.input_tokens,
+    output_tokens: usage.output_tokens,
+    cache_read_input_tokens: usage.cache_read_input_tokens ?? undefined,
+    cache_creation_input_tokens: usage.cache_creation_input_tokens ?? undefined,
+  };
 }
 
 /**

@@ -686,6 +686,7 @@ describe("Anthropic first, Workers AI as the backup", () => {
     ["Claude is down twice", [new ProviderError("529 overloaded", "unavailable")], 2],
     ["Claude's key is rejected (no retry)", [new ProviderError("401 invalid x-api-key", "config")], 1],
     ["Claude's replies are invalid twice", ["not json"], 2],
+    ["Claude refuses (no retry)", [new ProviderError("refusal", "bad_reply", { noRetry: true }), koOutput()], 1],
   ] as const)("lets the free model answer (paid_failed) when %s", async (_, replies, calls) => {
     const primary = claude([...replies]);
     const backup = new FakeAdapter([koOutput()]);
@@ -698,6 +699,23 @@ describe("Anthropic first, Workers AI as the backup", () => {
     expect(events.filter((e) => e.event === "decode")).toEqual([
       expect.objectContaining({ provider: "workers-ai", fallback: "paid_failed" }),
     ]);
+  });
+
+  it("keeps the slot used after a refusal, and shows its billed tokens in debug meta", async () => {
+    const billed = { input_tokens: 1200, output_tokens: 5 };
+    const primary = claude([new ProviderError("refusal", "bad_reply", { noRetry: true, usage: billed })]);
+    const { value: res } = await send("it's giving", primary, new FakeAdapter([koOutput()]), { DEBUG_META: "1" });
+    expect(res.status).toBe(200);
+    expect(primary.calls).toBe(1);
+    expect(((await res.json()) as any).meta.primary).toEqual({ provider: "anthropic", model: "fake-claude", usage: [billed] });
+    expect(await personSlots()).toEqual([{ n: 1 }]); // the refusal was billed
+
+    // No backup: the input is the problem, not an outage.
+    const { value: alone } = await send("no cap", claude([new ProviderError("refusal", "bad_reply", { noRetry: true })]), unused(), {
+      MODEL_FALLBACK: "",
+    });
+    expect(alone.status).toBe(502);
+    expect(await code(alone)).toBe("decode_failed");
   });
 
   // Claude's 429: no second call right away (it would get another 429), the free model answers.
