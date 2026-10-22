@@ -215,6 +215,13 @@ textarea {
   min-height: calc(100svh - 72px);
 }
 
+.decoder {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+
 .intro h1 {
   margin: 8px 0 4px;
   font-size: 26px;
@@ -505,16 +512,9 @@ textarea:focus-visible {
   padding: 16px;
 }
 
-.terms h3,
-.popular h2 {
+.terms h3 {
   margin: 0 0 8px;
   font-size: 17px;
-}
-
-.pop-group h3 {
-  margin: 0 0 8px;
-  color: var(--text-2);
-  font-size: 14px;
 }
 
 .terms dl {
@@ -582,37 +582,63 @@ textarea:focus-visible {
   display: none;
 }
 
-/* Popular */
+/* Popular: on phones a short block under the decoder, one sideways-scrolling row per language,
+   so ten items add two rows of height; on wide screens a ranked list in a column beside it. */
 .popular {
-  padding: 16px;
+  --pad: 16px;
+  min-width: 0;
+  padding: var(--pad);
 }
 
-/* English and Korean lists: stacked on phones, side by side on wider screens. */
+.popular h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+/* minmax(0, 1fr): the rows' full width must not stretch the page sideways. */
 .pop-lists {
   display: grid;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 12px;
 }
 
+.pop-group h3 {
+  margin: 0 0 4px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+/* The row runs to the card's edges, and the padding keeps the 3px focus ring from being clipped
+   by the scroll box. */
 .popular ol {
-  display: grid;
+  display: flex;
   gap: 8px;
-  margin: 0;
-  padding: 0;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 3px var(--pad) 6px;
+  overflow-x: auto;
+  scroll-padding-inline: var(--pad);
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
   list-style: none;
   counter-reset: rank;
+}
+
+.popular li {
+  flex: none;
+  scroll-snap-align: start;
 }
 
 .pop-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px 0 12px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 999px;
   background: var(--surface-2);
-  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -630,16 +656,16 @@ textarea:focus-visible {
   counter-increment: rank;
   content: counter(rank);
   flex: none;
-  width: 22px;
   color: var(--accent-text);
+  font-size: 14px;
   font-weight: 700;
-  text-align: center;
 }
 
 .pop-text {
-  flex: 1;
-  min-width: 0;
+  max-width: 14em;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 .pop-count {
@@ -650,13 +676,71 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* Two lists side by side once there is room; a single list keeps the full width. The 12px gap
-   keeps the 3px focus ring clear of the other column. */
-@media (min-width: 560px) {
+/* Wide screens: the decoder keeps about the width it had alone, and the popular list sits in a
+   300px column to its right as a ranked list: rank, expression, count. */
+@media (min-width: 960px) {
+  .topbar,
+  .page,
+  .site-footer {
+    max-width: 1000px;
+  }
+
+  .page {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    column-gap: 24px;
+    align-items: start;
+  }
+
   .pop-lists {
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
-    column-gap: 12px;
+    gap: 16px;
+    margin-top: 14px;
+  }
+
+  .pop-group h3 {
+    margin-bottom: 6px;
+  }
+
+  .popular ol {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .pop-item {
+    gap: 10px;
+    width: 100%;
+    min-height: 38px;
+    padding: 6px 10px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: transparent;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .pop-item:hover:not([aria-disabled="true"]) {
+    border-color: transparent;
+    background: var(--surface-2);
+  }
+
+  .pop-item::before {
+    width: 20px;
+    text-align: center;
+  }
+
+  .pop-text {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+  }
+}
+
+/* Touch screens that are wide (tablets in landscape) keep finger-sized rows. */
+@media (min-width: 960px) and (pointer: coarse) {
+  .pop-item {
+    min-height: 44px;
   }
 }
 
@@ -680,8 +764,10 @@ textarea:focus-visible {
     font-size: 32px;
   }
   .composer,
-  .terms,
-  .popular {
+  .terms {
     padding: 20px;
+  }
+  .popular {
+    --pad: 20px;
   }
 }

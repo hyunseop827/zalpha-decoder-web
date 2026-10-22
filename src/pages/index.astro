@@ -27,95 +27,98 @@ const styles = [
   </header>
 
   <main class="page">
-    <section class="intro">
-      <h1>밈·슬랭 디코더</h1>
-      <p>영어 ↔ 한국어. 격식, 캐주얼, 밈 세 가지 표현과 뜻풀이를 한 번에 보여줘요.</p>
-    </section>
-
-    <form id="decode-form" class="card composer" novalidate>
-      <div class="direction" role="group" aria-label="번역 방향">
-        <span class="lang" id="src-lang">영어</span>
-        <button type="button" id="swap" class="icon-btn swap" aria-label="번역 방향 바꾸기">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"></path></svg>
-        </button>
-        <span class="lang" id="dst-lang">한국어</span>
-        <button type="button" id="auto-chip" class="chip" aria-pressed="true">자동 감지</button>
-      </div>
-
-      <label for="input" class="visually-hidden">디코드할 문장</label>
-      <textarea
-        id="input"
-        name="text"
-        rows="3"
-        maxlength="200"
-        placeholder="예: it's giving main character energy"
-        enterkeyhint="go"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"></textarea>
-      <div class="composer-foot">
-        <span class="hint">Enter로 디코드 · Shift+Enter 줄바꿈</span>
-        <span id="counter" class="counter">0/200</span>
-      </div>
-
-      <button type="submit" id="submit" class="primary">
-        <span class="spinner" aria-hidden="true"></span>
-        <span id="submit-label">디코드</span>
-      </button>
-      <div id="turnstile" class="turnstile" data-sitekey={siteKey}></div>
-      <p id="form-message" class="form-message" role="alert" hidden></p>
-    </form>
-
-    <section id="results" class="results" aria-labelledby="results-title" aria-busy="false" hidden>
-      <!-- #results takes the result language (lang="en" for ko-en), so Korean-only parts say lang="ko". -->
-      <h2 id="results-title" class="visually-hidden" lang="ko">디코드 결과</h2>
-      <p id="result-source" class="result-source" hidden>
-        <span class="visually-hidden" lang="ko">디코드한 문장:</span>
-        <span id="result-source-text" class="result-source-text"></span>
-        <span id="result-source-dir" class="result-source-dir" lang="ko"></span>
-      </p>
-      <p id="caution" class="caution" hidden>
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"></path><path d="M12 10v4M12 17.5v.01"></path></svg>
-        <span id="caution-text"></span>
-      </p>
-      {
-        styles.map(({ key, label }) => (
-          <article class="card rendering" data-style={key}>
-            <div class="rendering-head">
-              <span class="tag" data-label={key}>
-                {label}
-              </span>
-              <button type="button" class="icon-btn copy" data-copy={key} aria-label={`${label} 표현 복사`}>
-                <svg class="icon icon-copy" viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="9" y="9" width="11" height="11" rx="2" />
-                  <path d="M5 15V6a2 2 0 0 1 2-2h9" />
-                </svg>
-                <svg class="icon icon-check" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12.5l4.5 4.5L19 7.5" />
-                </svg>
-              </button>
-            </div>
-            <p class="r-text" data-text={key} />
-            <p class="r-why" data-why={key} />
-            {key === "meme" && <p class="r-note" id="meme-note" hidden />}
-          </article>
-        ))
-      }
-      <section id="terms" class="card terms" aria-labelledby="terms-title">
-        <h3 id="terms-title">표현 풀이</h3>
-        <dl id="terms-list"></dl>
+    <!-- Wide screens: the decoder on the left, the popular list in a column beside it. -->
+    <div class="decoder">
+      <section class="intro">
+        <h1>밈·슬랭 디코더</h1>
+        <p>영어 ↔ 한국어. 격식, 캐주얼, 밈 세 가지 표현과 뜻풀이를 한 번에 보여줘요.</p>
       </section>
-    </section>
 
-    <!-- Read out by screen readers when results arrive; outside #results, which starts hidden. -->
-    <p id="results-status" class="visually-hidden" role="status"></p>
+      <form id="decode-form" class="card composer" novalidate>
+        <div class="direction" role="group" aria-label="번역 방향">
+          <span class="lang" id="src-lang">영어</span>
+          <button type="button" id="swap" class="icon-btn swap" aria-label="번역 방향 바꾸기">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"></path></svg>
+          </button>
+          <span class="lang" id="dst-lang">한국어</span>
+          <button type="button" id="auto-chip" class="chip" aria-pressed="true">자동 감지</button>
+        </div>
 
-    <div class="ad-slot" data-slot="below-results"></div>
+        <label for="input" class="visually-hidden">디코드할 문장</label>
+        <textarea
+          id="input"
+          name="text"
+          rows="3"
+          maxlength="200"
+          placeholder="예: it's giving main character energy"
+          enterkeyhint="go"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"></textarea>
+        <div class="composer-foot">
+          <span class="hint">Enter로 디코드 · Shift+Enter 줄바꿈</span>
+          <span id="counter" class="counter">0/200</span>
+        </div>
 
-    <section id="popular" class="card popular" aria-labelledby="popular-title" hidden>
+        <button type="submit" id="submit" class="primary">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="submit-label">디코드</span>
+        </button>
+        <div id="turnstile" class="turnstile" data-sitekey={siteKey}></div>
+        <p id="form-message" class="form-message" role="alert" hidden></p>
+      </form>
+
+      <section id="results" class="results" aria-labelledby="results-title" aria-busy="false" hidden>
+        <!-- #results takes the result language (lang="en" for ko-en), so Korean-only parts say lang="ko". -->
+        <h2 id="results-title" class="visually-hidden" lang="ko">디코드 결과</h2>
+        <p id="result-source" class="result-source" hidden>
+          <span class="visually-hidden" lang="ko">디코드한 문장:</span>
+          <span id="result-source-text" class="result-source-text"></span>
+          <span id="result-source-dir" class="result-source-dir" lang="ko"></span>
+        </p>
+        <p id="caution" class="caution" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"></path><path d="M12 10v4M12 17.5v.01"></path></svg>
+          <span id="caution-text"></span>
+        </p>
+        {
+          styles.map(({ key, label }) => (
+            <article class="card rendering" data-style={key}>
+              <div class="rendering-head">
+                <span class="tag" data-label={key}>
+                  {label}
+                </span>
+                <button type="button" class="icon-btn copy" data-copy={key} aria-label={`${label} 표현 복사`}>
+                  <svg class="icon icon-copy" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="9" y="9" width="11" height="11" rx="2" />
+                    <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+                  </svg>
+                  <svg class="icon icon-check" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" />
+                  </svg>
+                </button>
+              </div>
+              <p class="r-text" data-text={key} />
+              <p class="r-why" data-why={key} />
+              {key === "meme" && <p class="r-note" id="meme-note" hidden />}
+            </article>
+          ))
+        }
+        <section id="terms" class="card terms" aria-labelledby="terms-title">
+          <h3 id="terms-title">표현 풀이</h3>
+          <dl id="terms-list"></dl>
+        </section>
+      </section>
+
+      <!-- Read out by screen readers when results arrive; outside #results, which starts hidden. -->
+      <p id="results-status" class="visually-hidden" role="status"></p>
+
+      <div class="ad-slot" data-slot="below-results"></div>
+    </div>
+
+    <aside id="popular" class="card popular" aria-labelledby="popular-title" hidden>
       <h2 id="popular-title">인기 표현</h2>
       <div id="popular-lists" class="pop-lists"></div>
-    </section>
+    </aside>
   </main>
 
   <footer class="site-footer">
