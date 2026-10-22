@@ -1,4 +1,10 @@
 // Input normalization (cache/count keys) and direction detection.
+//
+// The page script imports this file for detectDirection, so what it pulls in runs in visitors'
+// browsers, every module-level constant included. Keep regex lookbehind out of all of it
+// (normalizeInput has some, and is fine only because the page doesn't use it): Safari before 16.4
+// can't parse lookbehind, and the whole page script would stop. `npm run build` fails when one
+// reaches the bundle (scripts/check-page-bundle.mjs).
 
 export type Direction = "en-ko" | "ko-en";
 
