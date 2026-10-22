@@ -95,21 +95,25 @@ const TLD = "com|net|org|io|kr|co|me|ly|gg|dev|app|xyz|ai|tv|link|info";
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/;
 const URL_LIKE = /(https?:\/\/|www\.)\S+/i;
 const DOMAIN = new RegExp(String.raw`\b[\w-]+\.(?:${TLD})\b`, "i");
-// "foo(at)gmail(dot)com", "foo [at] gmail [dot] com", "foo at gmail dot com", "foo 골뱅이 gmail 닷 com".
-// The spelled-out forms need spaces or brackets around them, so "chat" or "dotted" don't count.
-const AT = String.raw`(?:\s*[([{<]\s*(?:at|@)\s*[)\]}>]\s*|\s+(?:at|@|골뱅이)\s+)`;
+// "foo(at)gmail(dot)com", "foo [at] gmail [dot] com", "foo at gmail dot com", "foo 골뱅이 gmail 닷 com",
+// and a real "@" with only the dot spelled out: "foo@gmail dot com", "foo@ gmail (dot) com".
+// The spelled-out words need spaces or brackets around them, so "chat" or "dotted" don't count.
+const AT = String.raw`(?:\s*[([{<]\s*(?:at|@)\s*[)\]}>]\s*|\s*@\s*|\s+(?:at|골뱅이)\s+)`;
 const DOT = String.raw`(?:\s*[([{<]\s*(?:dot|\.)\s*[)\]}>]\s*|\s+(?:dot|닷|점)\s+|\.)`;
 const OBFUSCATED_EMAIL = new RegExp(String.raw`[\w.+-]+${AT}[\w-]+${DOT}(?:${TLD})\b`, "i");
-// "@my_handle" (3+ characters). An "@" inside an email is left to EMAIL.
+// A "." with spaces on both sides counts only after a real "@" ("foo @ gmail . com"): after "at" it
+// is usually a sentence break ("look at this . me too"), and "me@home. me too" has no space before it.
+const SPACED_DOT_EMAIL = new RegExp(String.raw`[\w.+-]+\s*@\s*[\w-]+\s+\.\s+(?:${TLD})\b`, "i");
+// "@my_handle" (3+ characters). An "@" inside an email is left to the email patterns.
 const HANDLE = /(?:^|[^\w@.])@[a-z0-9_.]{3,}/i;
 // Digit groups split by spaces or - . _ / ( ): "010.1234.5678", "(010) 1234_5678", "+82 10 1234 5678".
 const DIGIT_RUN = /\+?\d(?:[\s.\-_/()]{0,3}\d)+/g;
 const MIN_CONTACT_DIGITS = 8;
 
 /**
- * Emails (plain or spelled out), URLs, domains, @handles and phone-like digit runs keep an
- * input or expression out of the public popular list. Short numbers in slang ("6 7", "24/7",
- * "2024년") stay under the 8-digit bar.
+ * Emails (plain, spelled out, or with only the dot spelled out), URLs, domains, @handles and
+ * phone-like digit runs keep an input or expression out of the public popular list. Short
+ * numbers in slang ("6 7", "24/7", "2024년") stay under the 8-digit bar.
  */
 export function looksLikeContactInfo(text: string): boolean {
   return (
@@ -117,6 +121,7 @@ export function looksLikeContactInfo(text: string): boolean {
     URL_LIKE.test(text) ||
     DOMAIN.test(text) ||
     OBFUSCATED_EMAIL.test(text) ||
+    SPACED_DOT_EMAIL.test(text) ||
     HANDLE.test(text) ||
     (text.match(DIGIT_RUN) ?? []).some((run) => run.replace(/\D/g, "").length >= MIN_CONTACT_DIGITS)
   );

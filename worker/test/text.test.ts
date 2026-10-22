@@ -108,6 +108,15 @@ describe("looksLikeContactInfo", () => {
     "foo AT gmail DOT com",
     "foo at gmail.com",
     "foo 골뱅이 gmail 닷 com",
+    "john@gmail dot com",
+    "john@gmail (dot) com",
+    "john@gmail [dot] com",
+    "john@ gmail dot com",
+    "john @ gmail . com",
+    "john@gmail . com",
+    "john@gmail 닷 com",
+    "john@gmail 점 com",
+    "내 메일 john@gmail dot com 으로 보내줘",
     "dm @my_handle",
     "@my.handle",
     "see https://x.y",
@@ -129,6 +138,12 @@ describe("looksLikeContactInfo", () => {
     "@me",
     "10시 30분",
     "i love you <3",
+    "me@home. me too",
+    "meet @ 7",
+    "dot com bubble",
+    "he@ the dot party",
+    "look at this . me too",
+    "good at it . me neither",
   ])("allows %s", (t) => {
     expect(looksLikeContactInfo(t)).toBe(false);
   });

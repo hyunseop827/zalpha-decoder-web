@@ -239,15 +239,17 @@ describe("POST /api/decode", () => {
     expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
   });
 
-  it("shows contact-like input but never caches or counts it", async () => {
-    const text = "text me at 010-1234-5678 no cap";
-    const res = await say(text, ["no cap"]);
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as any).renderings).toBeTruthy();
-    const { cacheKey } = await inputKeys("en-ko", normalizeInput(text));
-    expect(await env.CACHE.get(cacheKey)).toBeNull();
-    expect((await expressions()).counts).toEqual([]);
-  });
+  it.each(["text me at 010-1234-5678 no cap", "email john@gmail dot com no cap"])(
+    "shows contact-like input but never caches or counts it: %s",
+    async (text) => {
+      const res = await say(text, ["no cap"]);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as any).renderings).toBeTruthy();
+      const { cacheKey } = await inputKeys("en-ko", normalizeInput(text));
+      expect(await env.CACHE.get(cacheKey)).toBeNull();
+      expect((await expressions()).counts).toEqual([]);
+    },
+  );
 
   it("returns 502 after two invalid replies and caches nothing", async () => {
     const adapter = new FakeAdapter(["not json at all"]);
