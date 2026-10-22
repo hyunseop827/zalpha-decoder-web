@@ -10,8 +10,10 @@ export interface ModelUsage {
   output_tokens?: number;
   /** Workers AI only: neurons billed for this call (free allocation is 10,000/day). */
   neurons?: number;
-  /** Anthropic only: system-prompt tokens served from the prompt cache. */
+  /** Anthropic only: system-prompt tokens served from the prompt cache (billed at 0.1x input). */
   cache_read_input_tokens?: number;
+  /** Anthropic only: system-prompt tokens written to the prompt cache (billed at 1.25x input). */
+  cache_creation_input_tokens?: number;
 }
 
 export interface ModelReply {
