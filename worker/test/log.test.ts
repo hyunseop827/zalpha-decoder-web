@@ -23,6 +23,9 @@ describe("log", () => {
     expect(line("model_call", { ok: false, error: "unavailable" })).not.toHaveProperty("msg");
     expect(line("model_call", { provider: "anthropic", ok: false, error: "unavailable" }).msg).toContain("Claude");
     expect(line("model_call", { provider: "anthropic", ok: false, error: "rate_limited" }).msg).toContain("Claude");
+    expect(line("model_call", { provider: "anthropic", ok: false, error: "credit" }).msg).toContain("크레딧이 떨어졌어요");
+    expect(line("model_call", { provider: "anthropic", ok: false, error: "rate_limited" }).msg).toContain("요청 한도(429)");
+    expect(line("model_call", { provider: "anthropic", ok: false, error: "bad_reply" })).not.toHaveProperty("msg");
     expect(line("model_call", { provider: "anthropic", fallback: "free_cap", ok: false, error: "unavailable" }).msg).toContain(
       "보조로 부른 Claude",
     );

@@ -38,7 +38,7 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
     if (cap > 0 && f.paid_yesterday !== undefined && Number(f.paid_yesterday) >= cap) {
       return `어제(한국 날짜) Claude 하루 상한이 찼어요(${f.paid_yesterday}/${f.cap}). 지금 센 Gemma 호출 ${f.n}번(UTC 날짜, 어제 한국 시간 09:00부터)에는 그때 Gemma가 대신 답한 호출이 섞여 있어서, 이 줄은 한국 시간 09:00까지 이어져요. 그 뒤에도 Claude가 실패한 model_call 줄이 있으면 그것도 보세요.`;
     }
-    return `오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 ${f.n}번 불렀어요. 그 시각의 model_call·model_skipped 줄을 보세요. error가 config면 키·크레딧·실행 지역 문제, unavailable·rate_limited면 Anthropic 쪽 장애나 요청 과다예요.`;
+    return `오늘(UTC 날짜, 한국 시간 09:00부터) Claude가 답하지 못해 보조 모델(Gemma)을 ${f.n}번 불렀어요. 그 시각의 model_call·model_skipped 줄을 보세요. error가 credit이면 크레딧이 떨어진 것, rate_limited면 요청 한도(429), config면 키·실행 지역 문제, unavailable이면 Anthropic 쪽 장애예요.`;
   },
   decode: (f) => {
     if (f.rejected === "forbidden_origin") {
@@ -54,14 +54,20 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
       ? "MODEL_PROVIDER가 anthropic인데 ANTHROPIC_API_KEY가 없어서 건너뛰었어요. 보조 모델이 있으면 보조 모델이 답해요."
       : undefined,
   model_call: (f) => {
-    if (f.error === "config") return "AI 요청이 거절됐어요. API 키·크레딧·권한·모델 이름을 확인하세요.";
+    if (f.error === "config") return "AI 요청이 거절됐어요. API 키·권한·모델 이름·실행 지역을 확인하세요.";
+    if (f.error === "credit") {
+      return "Anthropic 크레딧이 떨어졌어요. Anthropic Console(Plans & Billing)에서 충전하세요. 그동안 새 문장은 보조 모델(Gemma)이 답해요.";
+    }
     if (f.error === "quota") return "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.";
     // Only Claude's failures get a line: it is the primary model since 2026-10-22, and Workers AI
     // hiccups are common enough to be noise.
-    if (f.provider === "anthropic" && (f.error === "unavailable" || f.error === "rate_limited")) {
-      return f.fallback
-        ? "보조로 부른 Claude도 응답하지 않았어요(장애·과부하·시간 초과·요청 과다)."
-        : "Claude가 응답하지 않았어요(장애·과부하·시간 초과·요청 과다). 보조 모델이 켜져 있으면 보조 모델이 답해요.";
+    if (f.provider !== "anthropic") return undefined;
+    if (f.fallback && (f.error === "unavailable" || f.error === "rate_limited")) {
+      return "보조로 부른 Claude도 응답하지 않았어요(장애·과부하·시간 초과·요청 과다).";
+    }
+    if (f.error === "rate_limited") return "Claude가 요청 한도(429)에 걸렸어요. 보조 모델이 켜져 있으면 보조 모델이 답해요.";
+    if (f.error === "unavailable") {
+      return "Claude가 응답하지 않았어요(장애·과부하·시간 초과). 사용자는 '잠시 후 다시' 안내를 받아요(MODEL_FALLBACK_ON이 any면 보조 모델이 답해요).";
     }
     return undefined;
   },
