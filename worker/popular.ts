@@ -2,6 +2,7 @@ import { daysBefore, kstDay, kstMonth, previousMonth, utcDay } from "./day";
 import { dailyCaps } from "./handle-decode";
 import { json } from "./http";
 import { log } from "./log";
+import { primaryProvider } from "./providers";
 import { DIRECTIONS, type Direction } from "./text";
 
 export const POPULAR_KEY = "popular.json";
@@ -45,12 +46,21 @@ export async function runCron(env: Env, now: Date): Promise<PopularPayload> {
 
 /** Share of a daily cap that triggers a `usage_warning` line. */
 const USAGE_WARNING_SHARE = 0.8;
+/** Workers AI calls today (UTC day), with Anthropic the primary, that trigger a `fallback_warning` line. */
+const FALLBACK_WARNING_CALLS = 3;
 
 /**
  * One `usage` line: model calls yesterday and today, keyed by day. `free` is ai_daily (UTC days,
  * GLOBAL_DAILY_LIMIT), `paid` is paid_daily (KST days, PAID_DAILY_LIMIT). A day with no calls is 0.
  * Plus a `usage_warning` line for each cap that today's calls have used 80% of, every hour until
  * the day resets. Never throws: a failed query must not stop the popular rebuild.
+ *
+ * With Anthropic the primary, Workers AI is only called as the backup, so each of today's ai_daily
+ * calls is one Claude couldn't answer (cap full, failures, no key). From 3 on, a `fallback_warning`
+ * line every hour until 00:00 UTC, with the paid count so the msg can tell a full cap from a
+ * failing Claude. It counts calls (retries included) over the whole UTC day, so it keeps firing
+ * after Claude is back, and on a day MODEL_PROVIDER was workers-ai for a while it counts those
+ * primary calls too.
  */
 export async function logUsage(env: Env, now: Date): Promise<void> {
   const yesterday = daysBefore(now, 1);
@@ -71,6 +81,11 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
     ];
     for (const u of today) {
       if (u.cap > 0 && u.n >= Math.ceil(u.cap * USAGE_WARNING_SHARE)) log("usage_warning", u);
+    }
+    // A typo in MODEL_PROVIDER throws here and ends up as usage_error.
+    const backupCalls = free[utcDay(now)] ?? 0;
+    if (primaryProvider(env) === "anthropic" && backupCalls >= FALLBACK_WARNING_CALLS) {
+      log("fallback_warning", { n: backupCalls, paid: paid[kstDay(now)] ?? 0, cap: paidLimit });
     }
   } catch (err) {
     log("usage_error", { message: err instanceof Error ? err.message : String(err) });

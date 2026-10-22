@@ -34,6 +34,17 @@ describe("log", () => {
     expect(line("decode", { cache: "hit" })).toEqual({ event: "decode", cache: "hit" });
   });
 
+  it("tells a full Claude cap from a failing Claude on fallback_warning", () => {
+    expect(line("fallback_warning", { n: 5, paid: 400, cap: 400 }).msg).toBe(
+      "Claude 하루 상한이 차서(400/400) 보조 모델(Gemma)이 대신 답하고 있어요. 오늘(UTC 날짜) Gemma 호출은 5번이에요. Claude 상한은 한국 시간 자정에 초기화돼요.",
+    );
+    const failing = line("fallback_warning", { n: 3, paid: 12, cap: 400 }).msg;
+    expect(failing).toContain("Claude가 답하지 못해 보조 모델(Gemma)을 3번 불렀어요");
+    expect(failing).toContain("model_call");
+    // PAID_DAILY_LIMIT=0 pauses new decodes; earlier backup calls weren't a full cap.
+    expect(line("fallback_warning", { n: 3, paid: 0, cap: 0 }).msg).toContain("Claude가 답하지 못해");
+  });
+
   it("explains a Turnstile failure on our side, not a visitor's", () => {
     const refused = (turnstile: string) => line("decode", { cache: "miss", rejected: "turnstile", turnstile }).msg;
     expect(refused("no_secret")).toContain("TURNSTILE_SECRET_KEY가 없어요");

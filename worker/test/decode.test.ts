@@ -1248,6 +1248,43 @@ describe("popular cron", () => {
     expect(await warnings({ GLOBAL_DAILY_LIMIT: "0", PAID_DAILY_LIMIT: "0" })).toEqual([]); // paused: no cap to warn about
   });
 
+  it("warns when the backup keeps answering while Claude is the primary", async () => {
+    const CLAUDE_FIRST = { MODEL_PROVIDER: "anthropic", PAID_DAILY_LIMIT: "400" };
+    const warnings = async (free: number, paid: number, vars: Partial<Env> = CLAUDE_FIRST) => {
+      await env.DB.batch([env.DB.prepare("DELETE FROM ai_daily"), env.DB.prepare("DELETE FROM paid_daily")]);
+      await env.DB.batch([
+        // Yesterday's backup calls (UTC) never count.
+        env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-17', 50), ('2026-10-18', ?1)").bind(free),
+        env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-10-18', ?1)").bind(paid),
+      ]);
+      const { events } = await logged(() => logUsage({ ...env, ...vars }, NOW));
+      return events.filter((e) => e.event === "fallback_warning");
+    };
+    expect(await warnings(3, 10)).toEqual([
+      {
+        event: "fallback_warning",
+        n: 3,
+        paid: 10,
+        cap: 400,
+        msg: expect.stringContaining("Claude가 답하지 못해 보조 모델(Gemma)을 3번 불렀어요"),
+      },
+    ]);
+    expect(await warnings(2, 10)).toEqual([]);
+    // The cap is full: the msg says so instead of pointing at a failing Claude.
+    expect(await warnings(40, 400)).toEqual([
+      expect.objectContaining({ n: 40, paid: 400, cap: 400, msg: expect.stringContaining("Claude 하루 상한이 차서(400/400)") }),
+    ]);
+    // Workers AI first: those calls are the primary's own.
+    expect(await warnings(30, 0, { MODEL_PROVIDER: "workers-ai" })).toEqual([]);
+  });
+
+  it("logs a typo in MODEL_PROVIDER as a usage error after the usage line", async () => {
+    await env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-18', 5)").run();
+    const { events } = await logged(() => logUsage({ ...env, MODEL_PROVIDER: "antropic" }, NOW));
+    expect(events.map((e) => e.event)).toEqual(["usage", "usage_error"]);
+    expect(events[1]).toMatchObject({ message: "Unknown MODEL_PROVIDER: antropic" });
+  });
+
   it("shows last month's list for a language with nothing yet this month", async () => {
     await seed("en-ko", "no cap", { "2026-10": 3 });
     await seed("en-ko", "rizz", { "2026-11": 2 });
