@@ -700,10 +700,17 @@ textarea:focus-visible {
     max-width: 1000px;
   }
 
-  .page {
+  /* Only the decoder page has the popular column (the 404 page shares .page). */
+  .page-split {
     grid-template-columns: minmax(0, 1fr) 300px;
     column-gap: 24px;
     align-items: start;
+  }
+
+  /* /api/popular didn't load: no empty column beside the decoder. */
+  .page-split.no-popular {
+    grid-template-columns: minmax(0, 640px);
+    justify-content: center;
   }
 
   .pop-lists {

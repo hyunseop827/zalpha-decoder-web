@@ -514,12 +514,14 @@ function renderPopularDisabled() {
 
 async function loadPopular() {
   let data: PopularResponse;
+  // Without the list, the wide-screen layout drops its column instead of leaving it empty.
+  const noPopular = () => popular.parentElement?.classList.add("no-popular");
   try {
     const res = await fetch("/api/popular");
-    if (!res.ok) return;
+    if (!res.ok) return noPopular();
     data = await res.json();
   } catch {
-    return;
+    return noPopular();
   }
   const all = data.lists ?? [];
   const lists = all.filter((list) => list.items?.length);
