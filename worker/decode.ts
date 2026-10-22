@@ -48,7 +48,7 @@ export class DecodeFailedError extends Error {
     readonly usage: ModelUsage[] = [],
     /** Seconds the provider asked us to wait (Claude's 429 retry-after), when it said. */
     readonly retryAfter?: number,
-    /** The last attempt was declined by the model (Claude's refusal), after the retry with context. */
+    /** Declined on the retry that carried the site's context, after a first refusal (Claude): final. */
     readonly refused = false,
   ) {
     super(message);
@@ -85,6 +85,8 @@ export async function runDecode(
   let lastError: DecodeFailedError | undefined;
   // The last error decides the kind, but a billed, unusable reply from an earlier attempt still counts.
   let replied = false;
+  // A refusal is final only when it came on the retry that carried the refusal note (the site's context).
+  let askedWithContext = false;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (attempt > 1 && options.beforeRetry) {
@@ -125,6 +127,7 @@ export async function runDecode(
       if (parsed.ok) return { output: parsed.output, attempts: attempt, usage };
       issues = parsed.issues;
       replied = true;
+      askedWithContext = false;
       lastError = new DecodeFailedError(parsed.issues.join("; "), "invalid_output", replied, usage);
     } catch (err) {
       const kind = err instanceof ProviderError ? err.kind : "unavailable";
@@ -145,9 +148,11 @@ export async function runDecode(
         ...details.usage,
       });
       if (kind === "bad_reply") replied = true;
+      const refusedAfterContext = details.refusal === true && askedWithContext;
       // Without feedback the retry is the same request as before (after a thrown bad_reply).
       if (details.feedback) issues = [details.feedback];
-      lastError = new DecodeFailedError(message, kind, replied, usage, details.retryAfter, details.refusal === true);
+      askedWithContext = details.refusal === true;
+      lastError = new DecodeFailedError(message, kind, replied, usage, details.retryAfter, refusedAfterContext);
       if (kind === "quota" || kind === "credit" || kind === "config" || details.noRetry) break;
     }
   }

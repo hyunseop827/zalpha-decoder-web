@@ -60,6 +60,8 @@ describe("AnthropicAdapter", () => {
   it.each([
     [400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."],
     [402, "billing_error", "Payment required"],
+    // The Console's usage (spend) limit: the money ran out too, for the owner's rule.
+    [400, "invalid_request_error", "You have reached your specified API usage limits. You will regain access on 2026-11-01 at 00:00 UTC."],
   ])("calls a %i about credit a credit error, not worth a retry", async (status, type, text) => {
     const err = await failure(fakeApi([apiError(status, type, text)]).adapter);
     expect(err.kind).toBe("credit");
@@ -203,6 +205,27 @@ describe("runDecode with the Anthropic adapter", () => {
     expect(failed.kind).toBe("bad_reply");
     expect(failed.refused).toBe(true);
     expect(failed.replied).toBe(true);
+    expect(bodies).toHaveLength(2);
+  });
+
+  it.each([
+    ["an invalid reply", "not json at all"],
+    ["a cut-off reply", "max_tokens"],
+    ["an outage", "529"],
+  ])("does not call a refusal final when it first comes after %s (no context retry yet)", async (_, first) => {
+    const firstReply =
+      first === "529" ? apiError(529, "overloaded_error", "busy") : first === "max_tokens" ? message("{", "max_tokens") : message(first);
+    const { adapter, bodies } = fakeApi([firstReply, message("", "refusal")]);
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    let err: unknown;
+    try {
+      err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
+    } finally {
+      spy.mockRestore();
+    }
+    const failed = err as DecodeFailedError;
+    expect(failed.kind).toBe("bad_reply");
+    expect(failed.refused).toBe(false);
     expect(bodies).toHaveLength(2);
   });
 

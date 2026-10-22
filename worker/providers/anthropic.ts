@@ -16,6 +16,13 @@ const OUTPUT_FORMAT = { type, schema };
  */
 const RETRYABLE_4XX = new Set([408, 409]);
 
+/**
+ * A 400 that means the account can't spend: no credit left, or the usage (spend) limit set in the
+ * Console is reached ("You have reached your specified API usage limits. You will regain access on
+ * ..."). Both are "the money ran out" for the owner's rule, so the backup answers.
+ */
+const OUT_OF_MONEY = /credit balance|usage limits?|spend(?:ing)? limit|regain access/i;
+
 /** The longest 429 retry-after passed on to the page (10 minutes). */
 const MAX_RETRY_AFTER_SECONDS = 600;
 
@@ -94,8 +101,8 @@ function usageOf(usage: Anthropic.Usage): ModelUsage {
 /**
  * 429 → rate_limited, not retried: a second call right away almost surely gets another 429 and
  * uses a second paid slot, so the backup answers instead (owner decision 2026-10-22). No credit
- * (402 billing_error, or the older 400 "credit balance is too low") → credit, not retried, and the
- * backup answers. Another 4xx (bad key 401, no permission or blocked region 403, unknown model
+ * or the Console's usage limit reached (402 billing_error, or a 400 saying so) → credit, not
+ * retried, and the backup answers. Another 4xx (bad key 401, no permission or blocked region 403, unknown model
  * 404) → config: every call fails the same way until the deployment is fixed, so runDecode
  * doesn't spend a second paid slot on it either. 5xx, 529 overloaded, 408, 409, timeouts →
  * unavailable (retried).
@@ -105,7 +112,7 @@ function classify(err: unknown): ProviderError {
     if (err.status === 429) {
       return new ProviderError(err.message, "rate_limited", { noRetry: true, retryAfter: retryAfterSeconds(err.headers) });
     }
-    if (err.status === 402 || err.type === "billing_error" || (err.status === 400 && /credit balance/i.test(err.message))) {
+    if (err.status === 402 || err.type === "billing_error" || (err.status === 400 && OUT_OF_MONEY.test(err.message))) {
       return new ProviderError(err.message, "credit");
     }
     if (err.status >= 400 && err.status < 500 && !RETRYABLE_4XX.has(err.status)) {
