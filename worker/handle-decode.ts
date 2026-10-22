@@ -73,8 +73,9 @@ const LANE: Record<ProviderName, Lane> = { "workers-ai": "free", anthropic: "pai
 
 /**
  * Why the backup model was called: the primary's cap was full (or stopped its retry), its quota
- * was used up, or it couldn't answer (two failed attempts, a rejected key, no key). Prefixed with
- * the primary's lane: "free_cap" when Workers AI is the primary, "paid_failed" when Anthropic is.
+ * was used up, or it couldn't answer (two failed attempts, a rejected key, a Claude 429, no key).
+ * Prefixed with the primary's lane: "free_cap" when Workers AI is the primary, "paid_failed" when
+ * Anthropic is.
  */
 type FallbackReason = `${Lane}_${"cap" | "quota" | "failed"}`;
 
@@ -91,6 +92,8 @@ interface Attempt {
   replied?: boolean;
   /** Usage of a failed turn's billed replies (debug meta only). */
   usage?: ModelUsage[];
+  /** Seconds the provider asked us to wait (Claude's 429 retry-after), when it said. */
+  retryAfter?: number;
 }
 
 /** The cap or quota is used up: this model can't answer anyone until it resets. */
@@ -105,7 +108,8 @@ const isInputFault = (kind?: FailureKind) => kind === "invalid_output" || kind =
  * 3. misses only: kill switch (DAILY_LIMIT, or the primary model's cap, "0") → Turnstile →
  *    per-person limit (KST day)
  * 4. primary model (MODEL_PROVIDER) under its cap, +1 retry. If it can't answer (cap, quota,
- *    two failures, no key): the backup (MODEL_FALLBACK) under its own cap, +1 retry
+ *    two failures, a rejected key or a Claude 429 with no retry, no key): the backup
+ *    (MODEL_FALLBACK) under its own cap, +1 retry
  * 5. KV put (30 days, records the model that answered) + expression counts
  *
  * Counts go to the expressions in result.terms, at most once per person per KST day. On a hit
@@ -232,9 +236,9 @@ export async function handleDecode(
   }
 
   // 4. Models. The primary (MODEL_PROVIDER) first. If it can't answer (cap full, quota used up,
-  //    both attempts failed, no key), the backup (MODEL_FALLBACK) gets one call (+1 retry) under its
-  //    own cap. Owner decisions: Workers AI first with a paid overflow (2026-10-19), then Anthropic
-  //    first with the free model as the backup (2026-10-22).
+  //    both attempts failed, a Claude 429, no key), the backup (MODEL_FALLBACK) gets one call (+1
+  //    retry) under its own cap. Owner decisions: Workers AI first with a paid overflow
+  //    (2026-10-19), then Anthropic first with the free model as the backup (2026-10-22).
   const attempt = async (lane: Lane, create: () => ModelAdapter, logFields: Record<string, unknown>): Promise<Attempt> => {
     if (!(await lanes[lane].reserve())) return { called: false, failed: "daily_cap" };
     const adapter = create();
@@ -244,7 +248,14 @@ export async function handleDecode(
       // D1's daily limit, hit while reserving the retry: index.ts answers it as storage_limit.
       if (isStorageLimitError(err)) throw err;
       const failed = err instanceof DecodeFailedError ? err : undefined;
-      return { called: true, adapter, failed: failed?.kind ?? "unavailable", replied: failed?.replied, usage: failed?.usage };
+      return {
+        called: true,
+        adapter,
+        failed: failed?.kind ?? "unavailable",
+        replied: failed?.replied,
+        usage: failed?.usage,
+        retryAfter: failed?.retryAfter,
+      };
     }
   };
 
@@ -318,7 +329,12 @@ export async function handleDecode(
       });
     }
     if (failed === "quota") return error("quota_exhausted", "Today's free model quota is used up", 503);
-    if (failed === "rate_limited") return error("model_busy", "Model is busy, try again shortly", 503);
+    // Always the primary's 429 (a backup's 429 never decides the answer, see above), so its
+    // retry-after, when the provider gave one (Claude does; Workers AI doesn't).
+    if (failed === "rate_limited") {
+      const wait: Record<string, string> = first.retryAfter ? { "retry-after": String(first.retryAfter) } : {};
+      return error("model_busy", "Model is busy, try again shortly", 503, wait);
+    }
     // The provider is down, timed out, or refused the request itself (key, credit, model name).
     if (failed === "unavailable" || failed === "config") {
       return error("model_unavailable", "The model can't be reached right now, try again later", 503);

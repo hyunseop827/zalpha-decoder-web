@@ -15,11 +15,11 @@ function fakeApi(replies: Response[]) {
   return { adapter: new AnthropicAdapter("test-key-not-real", "claude-test", fetch), bodies };
 }
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
-const apiError = (status: number, type: string, message: string) =>
-  json(status, { type: "error", error: { type, message } });
+const apiError = (status: number, type: string, message: string, headers: Record<string, string> = {}) =>
+  json(status, { type: "error", error: { type, message } }, headers);
 
 const message = (output: unknown, stop_reason = "end_turn") =>
   json(200, {
@@ -72,13 +72,30 @@ describe("AnthropicAdapter", () => {
   });
 
   it.each([
-    [429, "rate_limit_error", "rate_limited"],
     [408, "timeout_error", "unavailable"],
     [500, "api_error", "unavailable"],
     [529, "overloaded_error", "unavailable"],
   ])("calls a %i %s worth a retry (%s)", async (status, type, kind) => {
-    const err = await failure(fakeApi([apiError(status, type, "try later")]).adapter);
+    const err = await failure(fakeApi([apiError(status, type, "try later", { "retry-after": "12" })]).adapter);
     expect(err.kind).toBe(kind);
+    expect(err.details).toEqual({});
+  });
+
+  it.each([
+    ["12", 12],
+    ["1.5", 2], // rounded up
+    [" 30 ", 30],
+    ["3600", 600], // capped at 10 minutes
+    ["0", undefined],
+    ["-5", undefined],
+    ["soon", undefined],
+    ["Wed, 21 Oct 2026 07:28:00 GMT", undefined], // the date form is ignored
+    [undefined, undefined],
+  ])("calls a 429 rate_limited with no retry, retry-after %o → %o", async (header, retryAfter) => {
+    const headers: Record<string, string> = header === undefined ? {} : { "retry-after": header };
+    const err = await failure(fakeApi([apiError(429, "rate_limit_error", "slow down", headers)]).adapter);
+    expect(err.kind).toBe("rate_limited");
+    expect(err.details).toEqual({ noRetry: true, retryAfter });
   });
 
   it("calls a network failure unavailable", async () => {
@@ -106,6 +123,24 @@ describe("runDecode with the Anthropic adapter", () => {
     const err = await runDecode(adapter, "it's giving", "en-ko", {}, { beforeRetry }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DecodeFailedError);
     expect((err as DecodeFailedError).kind).toBe("config");
+    expect(bodies).toHaveLength(1);
+    expect(retries).toBe(0); // no second paid slot reserved
+  });
+
+  it("makes one call, not two, on a 429, and keeps its retry-after", async () => {
+    const { adapter, bodies } = fakeApi([
+      apiError(429, "rate_limit_error", "Number of request tokens has exceeded your per-minute rate limit", { "retry-after": "12" }),
+      message(koOutput()),
+    ]);
+    let retries = 0;
+    const beforeRetry = async () => {
+      retries++;
+      return true;
+    };
+    const err = await runDecode(adapter, "it's giving", "en-ko", {}, { beforeRetry }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DecodeFailedError);
+    expect((err as DecodeFailedError).kind).toBe("rate_limited");
+    expect((err as DecodeFailedError).retryAfter).toBe(12);
     expect(bodies).toHaveLength(1);
     expect(retries).toBe(0); // no second paid slot reserved
   });

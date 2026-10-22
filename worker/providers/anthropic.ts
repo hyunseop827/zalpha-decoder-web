@@ -10,8 +10,11 @@ import { type ModelAdapter, type ModelReply, type ModelRequest, ProviderError } 
 const { type, schema } = zodOutputFormat(ModelOutputSchema);
 const OUTPUT_FORMAT = { type, schema };
 
-/** 4xx statuses worth one more try. Every other 4xx is the request itself being refused. */
-const RETRYABLE_4XX = new Set([408, 409, 429]);
+/** 4xx statuses worth one more try. 429 has its own rule (classify); every other 4xx is the request itself being refused. */
+const RETRYABLE_4XX = new Set([408, 409]);
+
+/** The longest 429 retry-after passed on to the page (10 minutes). */
+const MAX_RETRY_AFTER_SECONDS = 600;
 
 export class AnthropicAdapter implements ModelAdapter {
   readonly provider = "anthropic" as const;
@@ -63,17 +66,33 @@ export class AnthropicAdapter implements ModelAdapter {
 }
 
 /**
- * 429 → rate_limited. Another 4xx (bad key 401, no credit 400/402, no permission 403, unknown
- * model 404) → config: every call fails the same way until the deployment is fixed, so runDecode
- * doesn't spend a second paid slot on it. 5xx, 529 overloaded, timeouts → unavailable (retried).
+ * 429 → rate_limited, not retried: a second call right away almost surely gets another 429 and
+ * uses a second paid slot, so the backup answers instead (owner decision 2026-10-22). Another 4xx
+ * (bad key 401, no credit 400/402, no permission 403, unknown model 404) → config: every call
+ * fails the same way until the deployment is fixed, so runDecode doesn't spend a second paid slot
+ * on it either. 5xx, 529 overloaded, 408, 409, timeouts → unavailable (retried).
  */
 function classify(err: unknown): ProviderError {
   if (err instanceof Anthropic.APIError && typeof err.status === "number") {
-    if (err.status === 429) return new ProviderError(err.message, "rate_limited");
+    if (err.status === 429) {
+      return new ProviderError(err.message, "rate_limited", { noRetry: true, retryAfter: retryAfterSeconds(err.headers) });
+    }
     if (err.status >= 400 && err.status < 500 && !RETRYABLE_4XX.has(err.status)) {
       return new ProviderError(err.message, "config");
     }
     return new ProviderError(err.message, "unavailable");
   }
   return new ProviderError(err instanceof Error ? err.message : String(err), "unavailable");
+}
+
+/**
+ * A 429's retry-after in whole seconds (rounded up, at most MAX_RETRY_AFTER_SECONDS), or
+ * undefined. Only the seconds form counts: an HTTP date, zero or anything else is ignored, and
+ * model_busy then goes out without a retry-after.
+ */
+function retryAfterSeconds(headers: Headers | undefined): number | undefined {
+  const value = headers?.get("retry-after")?.trim() ?? "";
+  if (!/^\d+(\.\d+)?$/.test(value)) return undefined;
+  const seconds = Math.ceil(Number(value));
+  return seconds > 0 ? Math.min(seconds, MAX_RETRY_AFTER_SECONDS) : undefined;
 }

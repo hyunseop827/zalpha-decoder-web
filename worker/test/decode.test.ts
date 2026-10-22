@@ -566,12 +566,13 @@ describe("paid overflow", () => {
   // A rejected key, an outage or a 429 says nothing about the input: the answer is the one the
   // free side alone gives (as before the overflow), not "rephrase it". The person's slot is given
   // back unless a model replied to this input and the reply was unusable.
-  // A rejected key isn't retried: it would fail the same way and use a second paid slot.
+  // A rejected key or a Claude 429 isn't retried: it would fail the same way and use a second paid slot.
   const keyRejected = new ProviderError("401 invalid x-api-key", "config");
+  const paidBusy = new ProviderError("429 rate limited", "rate_limited", { noRetry: true, retryAfter: 20 });
   const paidDown = new ProviderError("529 overloaded", "unavailable");
   it.each([
     ["free cap full", "paid key rejected", [], keyRejected, 1, "daily_cap_reached", true],
-    ["free cap full", "paid model busy", [], new ProviderError("429 rate limited", "rate_limited"), 2, "daily_cap_reached", true],
+    ["free cap full", "paid model busy", [], paidBusy, 1, "daily_cap_reached", true],
     ["free quota used up", "paid model down", [new ProviderError("4006: daily free allocation", "quota")], paidDown, 2, "quota_exhausted", true],
     ["free quota used up", "paid key rejected", [new ProviderError("4006: daily free allocation", "quota")], keyRejected, 1, "quota_exhausted", true],
     ["free model busy twice", "paid model down", [new ProviderError("3040: capacity", "rate_limited")], paidDown, 2, "model_busy", true],
@@ -589,6 +590,8 @@ describe("paid overflow", () => {
       expect(res.status).toBe(503);
       expect(res.headers.get("retry-after")).toBe(String(21 * 3600)); // the free cap, UTC midnight
     }
+    // Workers AI says nothing about when to come back.
+    if (expected === "model_busy") expect(res.headers.get("retry-after")).toBeNull();
     expect(paid.calls).toBe(paidCalls); // the paid cap still had room for a retry
     expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: paidCalls }]);
     const limits = (await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results;
@@ -695,6 +698,53 @@ describe("Anthropic first, Workers AI as the backup", () => {
     expect(events.filter((e) => e.event === "decode")).toEqual([
       expect.objectContaining({ provider: "workers-ai", fallback: "paid_failed" }),
     ]);
+  });
+
+  // Claude's 429: no second call right away (it would get another 429), the free model answers.
+  const claudeBusy = (retryAfter?: number) =>
+    new ProviderError("429 rate limited", "rate_limited", { noRetry: true, retryAfter });
+
+  it("goes straight to the free model on a Claude 429, using one paid slot", async () => {
+    const primary = claude([claudeBusy(20), koOutput()]);
+    const backup = new FakeAdapter([koOutput()]);
+    const { value: res, events } = await send("it's giving", primary, backup);
+    expect(res.status).toBe(200);
+    expect(primary.calls).toBe(1);
+    expect(backup.calls).toBe(1);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
+    expect(events.filter((e) => e.event === "model_call")).toEqual([
+      expect.objectContaining({ provider: "anthropic", attempt: 1, error: "rate_limited", retry_after: 20 }),
+      expect.objectContaining({ provider: "workers-ai", attempt: 1, ok: true, fallback: "paid_failed" }),
+    ]);
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ provider: "workers-ai", fallback: "paid_failed", stored: false }),
+    ]);
+  });
+
+  it("returns model_busy with Claude's retry-after when the free model is down too", async () => {
+    const backup = new FakeAdapter([new ProviderError("upstream 500", "unavailable")]);
+    const { value: res, events } = await send("it's giving", claude([claudeBusy(20)]), backup);
+    expect(res.status).toBe(503);
+    expect(await code(res)).toBe("model_busy");
+    expect(res.headers.get("retry-after")).toBe("20");
+    expect(backup.calls).toBe(2);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
+    expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
+    expect(await personSlots()).toEqual([{ n: 0 }]); // no model replied to this input
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ failed: "rate_limited", fallback: "paid_failed", fallback_failed: "unavailable" }),
+    ]);
+  });
+
+  it("returns model_busy without retry-after when Claude's 429 didn't say how long", async () => {
+    const primary = claude([claudeBusy()]);
+    const { value: res } = await send("it's giving", primary, unused(), { MODEL_FALLBACK: "" });
+    expect(res.status).toBe(503);
+    expect(await code(res)).toBe("model_busy");
+    expect(res.headers.get("retry-after")).toBeNull();
+    expect(primary.calls).toBe(1);
+    expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
   });
 
   it("skips Claude without a key, tells the owner, and lets the free model answer", async () => {

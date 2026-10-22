@@ -28,6 +28,14 @@ export interface ModelAdapter {
   generate(request: ModelRequest): Promise<ModelReply>;
 }
 
+/** What runDecode needs beyond the kind to decide on the retry. */
+export interface ProviderErrorDetails {
+  /** The same call would fail the same way right now (Claude's 429), so runDecode doesn't make it. */
+  noRetry?: boolean;
+  /** Seconds the provider asked us to wait (its retry-after), when it said. */
+  retryAfter?: number;
+}
+
 /**
  * `quota` = provider says the daily/free allocation is used up; retrying won't help.
  * `config` = the provider rejected the request itself (bad key, no permission, no credit, unknown
@@ -37,6 +45,7 @@ export class ProviderError extends Error {
   constructor(
     message: string,
     readonly kind: "quota" | "config" | "rate_limited" | "unavailable" | "bad_reply",
+    readonly details: ProviderErrorDetails = {},
   ) {
     super(message);
     this.name = "ProviderError";
