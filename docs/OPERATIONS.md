@@ -1,6 +1,6 @@
 # 운영과 배포
 
-로컬에서 돌리는 법, 환경 변수, 소유자 명령, 로그, 검색 노출 스위치, 배포와 되돌리기를 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 모델은 [MODELS.md](MODELS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다. 이 문서에서 "2026-12-22부터"는 그날 결정한 무료 전용 설정을 가리킨다. 설정을 바꾼 커밋은 2026-12-23이고, 운영 사이트에는 그 커밋이 배포된 때부터 적용된다.
+로컬에서 돌리는 법, 환경 변수, 소유자 명령, 로그, 검색 노출 스위치, 배포와 되돌리기를 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 모델은 [MODELS.md](MODELS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다. 이 문서에서 "2026-12-22부터"는 그날 결정한 무료 전용 설정을 가리킨다. 설정을 바꾼 커밋은 2026-12-23이고, 운영 사이트에는 그 커밋이 2026-12-24 01:36(한국 시간)에 배포된 때부터 적용됐다.
 
 ## 로컬 개발
 
