@@ -16,7 +16,7 @@
   | 이유 | 응답 |
   | --- | --- |
   | 하루 상한(400)이 참 | `503 daily_cap_reached`. `retry-after`는 한국 시간 오전 9시까지 남은 초 |
-  | 무료 할당 소진(2026-10-20에 본 오류 번호는 `4006`. Cloudflare의 Workers AI 오류 표에는 같은 문구가 `3036`·HTTP 429로 적혀 있다(2026-12-23 확인). 코드는 번호가 아니라 `daily free allocation`·`neurons` 문구로도 판별한다) | `503 quota_exhausted`. 재시도하지 않는다 |
+  | 무료 할당 소진(2026-10-20에 본 오류 번호는 `4006`. Cloudflare의 Workers AI 오류 표에는 같은 문구가 `3036`·HTTP 429로 적혀 있다(2026-12-23 확인). 코드는 번호뿐 아니라 `daily free allocation`·`neurons` 문구로도 판별한다) | `503 quota_exhausted`. 재시도하지 않는다 |
   | 용량 부족·속도 제한(`3040`·429) | 1회 재시도한 뒤 `503 model_busy` |
   | 그 밖의 Workers AI 오류(장애) | 1회 재시도한 뒤 `503 model_unavailable` |
   | 쓸 수 없는 답(형식 오류, 빈 응답)이 두 번 | `502 decode_failed` |
