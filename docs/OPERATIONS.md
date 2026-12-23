@@ -203,7 +203,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
 - `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`·`PUBLIC_ALLOW_INDEXING`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다. 검색 엔진에 노출하지 않는 동안 `PUBLIC_ALLOW_INDEXING`은 넣지 않는다.
 - 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, 그리고 Claude를 쓸 때만 `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다. 대시보드(Worker → Settings → Variables and Secrets, 종류 Secret)에서 넣어도 `npx wrangler secret put`과 같다.
-- 빌드가 `Cannot find native binding`으로 실패하면 다시 실행한다. npm이 플랫폼별 바이너리(선택 의존성) 다운로드에 실패해도 경고 없이 넘어가는 알려진 문제(npm/cli#4828)라서, 다시 받으면 해결된다.
+- 빌드가 `Cannot find native binding`으로 실패하면 다시 실행한다. npm이 플랫폼별 바이너리(선택 의존성) 다운로드에 실패해도 경고 없이 넘어가는 알려진 문제([npm/cli#4828](https://github.com/npm/cli/issues/4828))라서, 다시 받으면 해결된다.
 
 ## 배포
 
