@@ -58,7 +58,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 | --- | --- |
 | `PUBLIC_TURNSTILE_SITE_KEY` | Turnstile 사이트 키. 비우면 테스트 키를 쓴다 |
 | `SITE_URL` | 정식 도메인(예: `https://example.com`). 있으면 canonical, og:url, og:image가 들어간다 |
-| `PUBLIC_ALLOW_INDEXING` | `true`일 때만 검색 엔진 노출을 허용한다. 비우거나 다른 값이면 막는다. 링크 공유 베타 동안에는 비워 둔다([검색 노출](#검색-노출)) |
+| `PUBLIC_ALLOW_INDEXING` | `true`일 때만 검색 엔진 노출을 허용한다. 비우거나 다른 값이면 막는다. 검색 엔진에 노출하지 않기로 한 지금은 비워 둔다([검색 노출](#검색-노출)) |
 
 ## 운영 명령
 
@@ -138,14 +138,14 @@ npm run uncache:local -- '문장'               # npm run dev의 로컬 KV
 
 ## 검색 노출
 
-지금은 링크로만 공유하는 베타라서 검색 엔진이 사이트를 색인하지 않게 막아 둔다. 빌드할 때 `PUBLIC_ALLOW_INDEXING`(`src/indexing.ts`)을 보고 정한다.
+사이트는 주소를 아는 사람이면 누구나 쓸 수 있다. 다만 검색 엔진에는 일부러 노출하지 않는다. 모든 페이지에 `noindex`를 넣어 색인을 막아 둔다. 빌드할 때 `PUBLIC_ALLOW_INDEXING`(`src/indexing.ts`)을 보고 정한다.
 
 - 막을 때(기본): 모든 페이지에 `<meta name="robots" content="noindex, nofollow">`.
 - 허용할 때(`true`): robots 메타 없음.
 - `robots.txt`는 두 경우 모두 `Allow: /`와 `Disallow: /api/`다. 페이지까지 막으면 검색엔진이 `noindex` 태그를 읽지 못해서, 링크가 공유된 주소가 내용 없이 검색에 뜰 수 있기 때문이다.
 - `robots.txt`는 `public/`의 고정 파일이 아니라 `src/pages/robots.txt.ts`가 빌드 때 만든다.
 - 막아 둔 동안에는 Lighthouse SEO 점수가 떨어진다. 색인 차단 여부 항목(`is-crawlable`)이 감점되기 때문이고, 의도한 것이다.
-- 공개할 때: Workers Builds의 Build variables에 `PUBLIC_ALLOW_INDEXING` = `true`를 넣고 다시 빌드한다.
+- 검색 엔진에 노출하기로 하면: Workers Builds의 Build variables에 `PUBLIC_ALLOW_INDEXING` = `true`를 넣고 다시 빌드한다.
 
 ## CI/CD
 
@@ -200,7 +200,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 - Deploy command는 `migrations/`에서 아직 적용하지 않은 파일을 원격 D1에 먼저 적용하고, 성공하면 배포한다. 적용할 것이 없으면 그대로 배포한다. 빌드 토큰(Settings → Build의 API token)에 D1 편집 권한이 없으면 이 단계에서 빌드가 실패하고, 사이트에는 이전 버전이 남는다.
 - 마이그레이션은 적용된 뒤 배포가 실패해도 되돌아가지 않는다. 그동안 이전 코드가 새 테이블 구조로 돌기 때문에, 마이그레이션은 추가만 하고(테이블·열 추가) 지우는 것은 새 코드가 더는 쓰지 않게 된 다음 배포의 별도 마이그레이션으로 한다(`0002`에서 추가, `0004`에서 삭제).
 - `NODE_VERSION`: 빌드 이미지 기본값은 Node 24다. 로컬(`.node-version`)과 같은 22로 맞춘다.
-- `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`·`PUBLIC_ALLOW_INDEXING`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다. 링크 공유 베타 동안 `PUBLIC_ALLOW_INDEXING`은 넣지 않는다.
+- `PUBLIC_TURNSTILE_SITE_KEY`·`SITE_URL`·`PUBLIC_ALLOW_INDEXING`: Build variables에 넣는다. 빌드할 때 정적 파일에 들어가는 값이라 런타임 변수가 아니다. 검색 엔진에 노출하지 않는 동안 `PUBLIC_ALLOW_INDEXING`은 넣지 않는다.
 - 비밀값(`TURNSTILE_SECRET_KEY`, `IP_HASH_SECRET`, `ANTHROPIC_API_KEY`): Worker 시크릿으로 따로 넣는다. 배포해도 지워지지 않는다. 대시보드(Worker → Settings → Variables and Secrets, 종류 Secret)에서 넣어도 `npx wrangler secret put`과 같다.
 - 빌드가 `Cannot find native binding`으로 실패하면 다시 실행한다. npm이 플랫폼별 바이너리(선택 의존성) 다운로드에 실패해도 경고 없이 넘어가는 알려진 문제(npm/cli#4828)라서, 다시 받으면 해결된다.
 
@@ -260,7 +260,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 
   3. 휴대폰에서 `???`를 넣는다. 문장부호 안내가 바로 나오고 버튼이 "확인 중…"으로 바뀌지 않아야 하며, tail에 `/api/decode` 줄이 없어야 한다. 캐시된 문장은 예전처럼 나와야 한다.
 - 그 밖에 Workers Builds 로그 끝에 `화면 스크립트 lookbehind 검사: 통과`가 있는지, Workers Logs에서 `reserve_error`·`decode_error`를 찾으면 아무것도 없는지 본다. siteverify 시간 초과와 비밀 키 문구는 단위 테스트로만 확인한다. 확인하려고 운영 비밀 키를 망가뜨리지 않는다.
-- 페이지에 `noindex` 메타가 있는지 본다(링크 공유 베타 동안).
+- 페이지에 `noindex` 메타가 있는지 본다(검색 엔진에 노출하지 않는 동안).
 - 배포 주소에 Lighthouse 모바일을 다시 돌린다. 검색 노출을 막아 둔 동안 SEO 점수가 낮은 것은 의도한 것이다.
 
 ### 정식 도메인을 붙일 때
