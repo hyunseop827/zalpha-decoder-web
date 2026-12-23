@@ -266,7 +266,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 
 ### 정식 도메인을 붙일 때
 
-`wrangler.jsonc`에 `"routes": [{ "pattern": "<도메인>", "custom_domain": true }]`를 추가한다. `routes`를 넣어도 workers.dev 주소는 `wrangler.jsonc`의 `"workers_dev": true` 때문에 계속 열려 있다(이 키가 없으면 wrangler는 `routes`가 생긴 배포부터 workers.dev 주소를 끈다). 끌 거라면 `false`로 바꾸고, README 맨 위의 사이트 링크와 `ALLOWED_ORIGINS`를 새 도메인으로 바꾼다. 그리고 `ALLOWED_ORIGINS`, Turnstile 호스트 이름, Build variables의 `SITE_URL`에 도메인을 넣고 다시 배포한다. `ALLOWED_ORIGINS`를 빠뜨리면 새 도메인에서는 캐시 적중까지 모든 디코드가 `403 forbidden_origin`이 되고, 방문자는 "이 주소에서는 지금 디코드할 수 없어요…"를 본다. 그때 로그의 `decode` 줄(`rejected: "forbidden_origin"`)에 새 도메인의 호스트 이름이 찍힌다.
+`wrangler.jsonc`에 `"routes": [{ "pattern": "<도메인>", "custom_domain": true }]`를 추가한다. `routes`를 넣어도 workers.dev 주소는 `wrangler.jsonc`의 `"workers_dev": true` 때문에 계속 열려 있다(이 키가 없으면 wrangler는 `routes`가 생긴 배포부터 workers.dev 주소를 끈다). 끌 거라면 `false`로 바꾸고, README 맨 위의 사이트 링크 두 곳(글자 링크와 그림 링크)과 `ALLOWED_ORIGINS`를 새 도메인으로 바꾼다. 그리고 `ALLOWED_ORIGINS`, Turnstile 호스트 이름, Build variables의 `SITE_URL`에 도메인을 넣고 다시 배포한다. `ALLOWED_ORIGINS`를 빠뜨리면 새 도메인에서는 캐시 적중까지 모든 디코드가 `403 forbidden_origin`이 되고, 방문자는 "이 주소에서는 지금 디코드할 수 없어요…"를 본다. 그때 로그의 `decode` 줄(`rejected: "forbidden_origin"`)에 새 도메인의 호스트 이름이 찍힌다.
 
 ### 지난 버전을 배포하기 전에 적어 둔 것 (기록)
 
