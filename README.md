@@ -1,8 +1,12 @@
 # Zalpha Decoder (웹)
 
-영어 밈·슬랭·일상 문장을 한국어로, 한국어 유행어를 영어로 옮기는 웹 사이트다. 밈이나 유행어의 뜻이 궁금한 사람, 그 말을 다른 언어로 옮기고 싶은 사람을 위해 만들었다.
-
 **사이트 바로 가기: [zalpha-decoder-web.hs827.workers.dev](https://zalpha-decoder-web.hs827.workers.dev)**
+
+[![Zalpha Decoder 홈페이지 화면](docs/images/home.png)](https://zalpha-decoder-web.hs827.workers.dev)
+
+위 그림을 눌러도 사이트가 열린다.
+
+영어 밈·슬랭·일상 문장을 한국어로, 한국어 유행어를 영어로 옮기는 웹 사이트다. 밈이나 유행어의 뜻이 궁금한 사람, 그 말을 다른 언어로 옮기고 싶은 사람을 위해 만들었다.
 
 iOS 앱 [zalpha-decoder](https://github.com/hyunseop827/zalpha-decoder)의 웹 버전이다.
 
