@@ -149,7 +149,7 @@ results.forEach((r, i) => {
   }
   const meme = `${cell(b.renderings.meme.text)}${b.renderings.meme.exact_match ? "" : " ≈"}`;
   const terms = b.terms.map((t) => `**${cell(t.term)}**: ${cell(t.meaning)}`).join("<br>");
-  const caution = b.caution ? `<br>⚠️ ${cell(b.caution)}` : "";
+  const caution = b.caution ? `${terms ? "<br>" : ""}⚠️ ${cell(b.caution)}` : "";
   lines.push(
     `| ${i + 1} | ${cell(r.text)} | ${b.direction} | ${cell(b.renderings.formal.text)} | ${cell(b.renderings.casual.text)} | ${meme} | ${terms}${caution} |`,
   );
