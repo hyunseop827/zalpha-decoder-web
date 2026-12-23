@@ -3,6 +3,8 @@
 모델과 프롬프트, 모델 순서와 하루 상한, Workers AI 무료 할당 실측을 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 명령과 로그는 [OPERATIONS.md](OPERATIONS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다.
 
 > **2026-12-22 (소유자 결정)**: 지금은 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI가 번역하고, 유료 모델(Anthropic Claude)은 코드에 남아 있지만 부르지 않는다. 지금 설정은 바로 아래 "지금 설정"에 있다. "모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)" 절은 2026-10-22부터 2026-12-22까지 쓴 순서의 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
+>
+> 날짜에 대해: 결정한 날이 2026-12-22이고, 설정을 바꾼 커밋은 2026-12-23이다. 운영 사이트에는 그 커밋이 `main`에 push되어 배포된 때부터 적용되고, 그때까지는 Claude가 먼저 답했다. 문서에서 "2026-12-22부터"라고 한 것은 이 결정에 따른 설정을 가리킨다.
 
 ## 지금 설정: 무료 모델만 (2026-12-22부터)
 
@@ -21,7 +23,7 @@
 
   `422 refused`는 Claude의 거절에서만 나오므로 지금은 나오지 않는다. 캐시된 문장은 어느 경우에도 계속 나온다.
 - 일시 정지: `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 번역이 모두 멈춘다(`new_decodes_paused`). `PAID_DAILY_LIMIT=0`은 지금은 아무것도 멈추지 않는다.
-- 캐시: 답은 KV에 30일 저장된다(연락처처럼 보이는 입력은 뺀다). 캐시 키에 모델 이름이 없어서, 2026-12-22 전에 Claude가 답해 저장된 번역은 만료될 때까지(최대 30일) 그대로 나간다.
+- 캐시: 답은 KV에 30일 저장된다(연락처처럼 보이는 입력은 뺀다). 캐시 키에 모델 이름이 없어서, 이 설정이 배포되기 전에 Claude가 답해 저장된 번역은 만료될 때까지(최대 30일) 그대로 나간다.
 - 로그: 매시 `usage` 줄의 `free`가 Workers AI 호출 수다. 오늘 호출이 상한의 80%(320회) 이상이면 `usage_warning`(`kind: "free"`)이 찍힌다. `fallback_warning`은 Claude가 주 모델일 때만 찍히므로 지금은 찍히지 않는다. Workers AI의 장애나 속도 제한에는 한국어 `msg` 줄이 없다([로그](OPERATIONS.md#로그)).
 - 유료 순서로 되돌리기: `wrangler.jsonc`에서 `PAID_DAILY_LIMIT`를 다시 올리고(예전 값 3,000) `MODEL_PROVIDER=anthropic`, `MODEL_FALLBACK=workers-ai`로 바꾼다. `MODEL_PROVIDER`가 `anthropic`인데 `PAID_DAILY_LIMIT`가 `0`이면 새 번역이 모두 멈추므로 세 값을 함께 바꾼다. 운영 Worker에 유효한 `ANTHROPIC_API_KEY` 시크릿이 있어야 한다. 그때의 규칙과 비용은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
 
