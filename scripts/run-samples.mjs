@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sends scripts/samples.json (the translation eval set) to a running Worker, prints a Markdown table
-// for the README, and scores the replies against each sentence's `checks` (scripts/eval-score.ts).
+// for docs/EVALUATION.md, and scores the replies against each sentence's `checks` (scripts/eval-score.ts).
 //
 //   npm run dev                                   # in another terminal (needs DEBUG_META=1 in .dev.vars for token usage)
 //   npm run samples                               # all sentences

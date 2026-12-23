@@ -44,8 +44,8 @@ v6 세 번(34·35·37) → v7a 한 번:
 
 1. 무료 할당이 초기화된 뒤(한국 09:00) 소유자에게 v7b 2회(무료 할당 약 20%)의 승인을 받는다. 2026-10-20에는 2회차가 첫 문장에서 `4006`(오늘 무료 할당 소진)으로 멈췄다. 이 앱이 아닌 무언가가 그날 09:00~10:00 사이에 약 9,000 neurons를 썼기 때문이다(FOLLOW-UP "지금 꼭 할 일" 2번). 그 원인을 먼저 확인한다.
 2. JSON 재시도 원인을 보려면, 실행하는 동안만 `worker/decode.ts`의 `parseModelOutput` 바로 뒤에 `if (!parsed.ok) console.log("TEMP_DEBUG_RAW", JSON.stringify(reply.output));`를 넣는다. 커밋 전에 반드시 뺀다.
-3. 위 명령으로 v7b를 적용하고 README "번역 품질 평가 세트"대로 두 번 돌린다(두 번째 전에는 `npm run dev`를 끄고 `.wrangler/state/v3/kv`를 지운다). v6·v7a 원본 응답은 메인 폴더의 `samples/`(커밋하지 않는 폴더)에 있다: `v5-run1.json`, `v5-run2.json`, `v6-run1.json`, `v6-run2.json`, `v6b-run1.json`(지금 v6), `v7a-run1.json`. `npm run samples -- --score <파일>`로 다시 채점하고 `--compare`로 비교한다.
-4. v6보다 낫고 재시도·입력 토큰이 늘지 않으면 프롬프트와 `PROMPT_VERSION` 7을 커밋하고, README "번역 품질 평가 세트"와 FOLLOW-UP "번역 품질"에 전후 점수를 적는다. 이 파일은 지운다. push는 소유자가 한다.
+3. 위 명령으로 v7b를 적용하고 [`EVALUATION.md`](EVALUATION.md) "번역 품질 평가 세트"대로 두 번 돌린다(두 번째 전에는 `npm run dev`를 끄고 `.wrangler/state/v3/kv`를 지운다). v6·v7a 원본 응답은 메인 폴더의 `samples/`(커밋하지 않는 폴더)에 있다: `v5-run1.json`, `v5-run2.json`, `v6-run1.json`, `v6-run2.json`, `v6b-run1.json`(지금 v6), `v7a-run1.json`. `npm run samples -- --score <파일>`로 다시 채점하고 `--compare`로 비교한다.
+4. v6보다 낫고 재시도·입력 토큰이 늘지 않으면 프롬프트와 `PROMPT_VERSION` 7을 커밋하고, [`EVALUATION.md`](EVALUATION.md) "번역 품질 평가 세트"와 FOLLOW-UP "번역 품질"에 전후 점수를 적는다. 이 파일은 지운다. push는 소유자가 한다.
 
 ## v7b diff (v6 기준)
 
