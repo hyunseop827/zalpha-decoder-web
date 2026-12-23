@@ -7,7 +7,7 @@
 소유자 결정(2026-12-22): 새 문장은 Cloudflare Workers AI(Gemma)만 번역하고, 유료 모델(Claude)은 코드에 남기되 끈다. 운영 사이트에는 아래 변경이 `main`에 push되어 배포된 때부터 적용된다. 저장소는 포트폴리오용으로 공개하기로 했다. 이 절 아래는 Claude가 주 모델이던 때에 쓴 것이라, Claude를 지금 모델로 말하는 곳은 그때 이야기다. 지금 설정은 [MODELS.md](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)에 있다.
 
 - [x] **`wrangler.jsonc`를 무료 전용 값으로 바꿨다** (2026-12-23). `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`(빈 값), `PAID_DAILY_LIMIT=0`. `ANTHROPIC_MODEL`과 Anthropic 코드는 그대로 두어서, 세 값만 되돌리면 예전 순서가 된다. 이 값들로는 `ANTHROPIC_API_KEY` 시크릿이 남아 있어도 Anthropic API를 부르는 길이 없다. 주 모델, 보조 모델, 거절 뒤 재질문, 매시 Cron, 인기 목록을 코드로 확인했다.
-- [x] **버전 주소(Version URLs)를 끄는 설정을 넣었다** (2026-12-23, `"preview_urls": false`, 같은 커밋). 배포되면 꺼진다. 2026-12-22 점검에서 예전 빌드 15개가 `<버전>-zalpha-decoder-web.hs827.workers.dev` 주소로 응답했고, 그 가운데 11개는 Claude를 주 모델이나 보조 모델로 부르는 설정이다. 버전 주소는 그 버전의 코드와 설정으로 운영 KV·D1을 쓴다.
+- [x] **버전 주소(Version URLs)를 끄는 설정을 넣었다** (2026-12-23, `"preview_urls": false`, 같은 커밋). 배포되면 꺼진다. 2026-12-22 점검에서 예전 빌드 15개가 `<버전>-zalpha-decoder-web.hs827.workers.dev` 주소로 응답했고, 그 가운데 11개는 Claude를 주 모델이나 보조 모델로 부르는 설정이다. 버전 주소는 그 버전의 코드와 설정으로 운영 KV·D1을 쓴다. 같은 곳에 `"workers_dev": true`도 적었다. 지금 기본값과 같고, 나중에 `routes`를 넣어도 workers.dev 주소가 꺼지지 않게 하려는 것이다.
 - [x] **로컬도 무료 모델로 바꿨다** (2026-12-23). `.dev.vars.example`은 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`이고 유료 키가 필요 없다. 로컬도 운영 사이트와 같은 계정의 무료 할당을 쓰므로 로컬 상한을 `GLOBAL_DAILY_LIMIT=50`으로 낮췄다. 평가 세트를 돌릴 때만 올린다([OPERATIONS.md](OPERATIONS.md#로컬-개발)). 예전에 복사한 `.dev.vars`는 그대로라서, `MODEL_PROVIDER=anthropic`과 키가 든 파일은 계속 Claude를 부른다.
 - [x] **하루 상한에 닿았을 때의 화면 문구를 고쳤다** (2026-12-23). 끝이 "한국 시간 자정이나 오전 9시에 다시 열려요."였는데 "한국 시간 오전 9시에 다시 열려요."로 바꿨다. 지금 쓰이는 상한은 Workers AI 상한뿐이고 오전 9시에 풀리기 때문이다([오류 문구](ARCHITECTURE.md#오류-문구)). 화면에서 바뀐 글은 이것 하나다.
 - [ ] **[소유자] 이 변경을 검토하고 `main`에 push한다.** push하면 바로 배포되고 `wrangler.jsonc`의 값이 운영에 적용된다.
@@ -82,7 +82,7 @@
 - [ ] 도메인 전환은 아래 순서대로 한다. 순서가 바뀌면 요청이 조용히 막힌다.
   1. Turnstile 위젯 허용 호스트에 새 도메인 추가
   2. `ALLOWED_ORIGINS`에 새 도메인과 workers.dev 주소 둘 다 넣기
-  3. `wrangler.jsonc`에 `routes`(custom_domain) 추가 후 push
+  3. `wrangler.jsonc`에 `routes`(custom_domain) 추가 후 push (workers.dev 주소는 `"workers_dev": true`라서 그대로 열려 있다)
   4. Build variables에 `SITE_URL` 설정 후 다시 빌드
   5. workers.dev 주소 정리
 - [x] Worker 이름을 `zalpha-decoder-api`에서 `zalpha-decoder-web`으로 바꿨다(2026-10-19, 대시보드에서 이름 변경). 비밀값·바인딩·빌드 연결은 그대로 넘어왔다. 주소는 `https://zalpha-decoder-web.hs827.workers.dev`다. `wrangler.jsonc`의 `name`과 `ALLOWED_ORIGINS`, Turnstile 호스트 이름을 새 주소에 맞췄다.
