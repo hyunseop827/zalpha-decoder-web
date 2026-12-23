@@ -61,8 +61,9 @@ const MESSAGES: Record<string, (f: Fields) => string | undefined> = {
         : "Anthropic 크레딧이 떨어졌거나 Console의 월 사용 한도에 닿았어요. Anthropic Console(Plans & Billing, Limits)을 확인하세요. 그동안 새 문장은 보조 모델이 켜져 있고 그 상한이 남아 있으면 보조 모델(Gemma)이 답해요.";
     }
     if (f.error === "quota") return "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.";
-    // Only Claude's failures get a line: it is the primary model since 2026-10-22, and Workers AI
-    // hiccups are common enough to be noise.
+    // Only Claude's outages and rate limits get a line: it was the primary model when this was
+    // written (2026-10-22), and Workers AI hiccups are common enough to be noise. So with Workers AI
+    // alone (2026-12-22) an outage or a rate limit of the model writes no msg line.
     if (f.provider !== "anthropic") return undefined;
     if (f.fallback && (f.error === "unavailable" || f.error === "rate_limited")) {
       return "보조로 부른 Claude도 응답하지 않았어요(장애·과부하·시간 초과·요청 과다).";

@@ -1,5 +1,7 @@
 # 다음 세션 인계 (2026-10-19 저녁)
 
+> **2026-12-22 추가**: 소유자 결정으로 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI(Gemma)가 번역하고, Claude는 코드에 남아 있지만 부르지 않는다(`MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=` 빈 값, `PAID_DAILY_LIMIT=0`). 그래서 바로 아래 2026-10-22 추가를 포함해 이 문서에서 Claude를 기본 모델로 말하는 곳과 유료 비용 이야기는 지난 내용이다. 지금 설정은 [`MODELS.md`](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)에 있다. 같은 때(2026-12-23) README를 짧게 줄이고 나머지를 `docs/`의 [`ARCHITECTURE.md`](ARCHITECTURE.md), [`OPERATIONS.md`](OPERATIONS.md), [`MODELS.md`](MODELS.md), [`EVALUATION.md`](EVALUATION.md)로 옮겼다. 이 문서는 2026-10-19 저녁의 기록이라 본문은 고치지 않았다. 본문에 적힌 배포된 커밋이나 되돌릴 대상도 그때 것이니, 지금 것은 git 기록과 대시보드에서 본다.
+>
 > **2026-10-22 추가**: 기본 모델을 Anthropic(Claude Haiku 5.5)으로 바꿨다. 무료 모델(Gemma)은 Claude가 답하지 못할 때만 쓰는 보조다. push한 뒤의 확인은 [`FOLLOW-UP.md`](FOLLOW-UP.md) "지금 꼭 할 일" 1번에 있다. 그 전에 프롬프트 v6이 든 `main`은 2026-10-22 10:47(한국 시간)에 push돼 10:49에 배포됐다(그때는 Gemma가 기본). 그래서 아래의 "모델" 설명, "push 전"이라는 말, 비용 이야기, "정할 것"의 "Claude 전체 전환(3단계) 시점"은 지난 내용이다. 지금 순서와 상한은 [`MODELS.md`](MODELS.md) "모델 순서와 상한"에 있다. 남은 일은 FOLLOW-UP 맨 위 "지금 꼭 할 일"과 끝 쪽 "2026-10-22 점검에서 남은 것"에 있다. 같은 날 점검에서 나온 것 가운데 전환에 걸리는 것은 함께 고쳤다.
 >
 > **2026-10-20 추가**: 두 번째·세 번째 세션까지 끝낸 뒤 남은 일은 [`FOLLOW-UP.md`](FOLLOW-UP.md) 맨 위 "지금 꼭 할 일"에 있다. 이 문서의 아래 내용은 2026-10-19 저녁 기준이다. 그 뒤로 번역 평가 세트와 프롬프트 v6을 커밋했고(브랜치 `claude/zalpha-decoder-handoff-90d308`, 2026-10-20 로컬 `main`에 합침, push 전), Turnstile 실제 토큰 확인(2-1)은 2026-10-22에 통과했다.

@@ -308,10 +308,11 @@ function scrollBehavior(): ScrollBehavior {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 }
 
-// The page gives up on /api/decode after 90 s. The server's slowest answer is about 70 s: two
-// Claude calls that each time out at 25 s (providers/anthropic.ts), two Workers AI calls (about
-// 9.5 s at most so far, no limit of their own), D1, and the Turnstile check (5 s limit in
-// worker/turnstile.ts). Recompute this if any of those change.
+// The page gives up on /api/decode after 90 s. The server's slowest answer is about 70 s, with
+// Anthropic first and Workers AI as the backup: two Claude calls that each time out at 25 s
+// (providers/anthropic.ts), two Workers AI calls (about 9.5 s at most so far, no limit of their
+// own), D1, and the Turnstile check (5 s limit in worker/turnstile.ts). With Workers AI alone
+// (2026-12-22) only its two calls remain. Recompute this if any of those change.
 const DECODE_TIMEOUT_MS = 90_000;
 
 /**

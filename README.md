@@ -12,39 +12,39 @@ iOS 앱 [zalpha-decoder](https://github.com/hyunseop827/zalpha-decoder)의 웹 �
 - 문장 하나(200자까지)를 넣으면 격식·캐주얼·밈 세 가지 표현이 한 번에 나오고, 문장에 든 표현의 뜻과 유래를 함께 보여준다.
 - 이번 달에 많이 찾은 표현을 영어·한국어 "인기 단어" 목록으로 보여준다.
 - 로그인·히스토리·단어장은 없다. 앱이 저장하는 것은 결과 캐시(30일), 표현별 횟수, 하루가 지나면 지우는 해시뿐이고, 입력 문장 원문은 저장하지 않는다.
-- 새 문장은 유료 모델(Claude Haiku 5.5)이 번역한다. 무료 모델(Cloudflare Workers AI의 Gemma)은 Claude가 한도에 닿았을 때만 대신한다.
+- 새 문장은 Cloudflare Workers AI의 `@cf/google/gemma-4-26b-a4b-it`가 무료 일일 할당 안에서 번역한다. 그날 몫을 다 쓰면 새 번역은 멈추고 이미 번역된 문장만 보여 주며, 한국 시간 오전 9시에 다시 열린다.
 - 주소를 아는 사람은 누구나 쓸 수 있다. 검색 엔진에는 일부러 노출하지 않는다(`noindex`).
 
 ## 기술 스택
 
 - 화면: Astro 7 정적 사이트, TypeScript
 - 서버: Cloudflare Workers (`/api/*`와 매시 Cron), 정적 파일은 Workers Static Assets
-- 모델: Anthropic API(Claude Haiku 5.5), Cloudflare Workers AI(Gemma)
+- 모델: Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`)
 - 저장: KV(번역 캐시, 인기 목록), D1(표현 횟수, 하루 제한과 상한)
-- 남용 방지: Turnstile, 1인 하루 제한, 모델별 하루 상한
+- 남용 방지: Turnstile, 1인 하루 제한, 전체 하루 상한
 - 테스트: Vitest, `@cloudflare/vitest-plugin`
 - 배포: Workers Builds (`main`에 push하면 배포)
 
 ## 로컬에서 돌리기
 
-Node.js 22 이상, Cloudflare 계정, Anthropic API 키가 필요하다. 로컬의 새 문장은 과금되는 Claude 호출이다.
+Node.js 22 이상과 Cloudflare 계정이 필요하다. 유료 API 키는 필요 없다. 로컬에서도 Workers AI를 원격으로 부르므로 그 계정의 무료 할당을 쓴다.
 
 ```bash
 npm ci
-cp .dev.vars.example .dev.vars   # 그다음 .dev.vars의 "# ANTHROPIC_API_KEY=" 줄에 키를 넣는다
+cp .dev.vars.example .dev.vars   # Turnstile 테스트 키, 로컬 제한, Workers AI 설정
 npx wrangler login
 npm run db:migrate:local
 npm run dev                      # http://localhost:8787 에서 사이트 + API
 npm run check                    # 타입 검사 → 테스트 → 사이트 빌드
 ```
 
-돈 없이 돌리는 방법, 환경 변수, 그 밖의 명령은 [docs/OPERATIONS.md](docs/OPERATIONS.md#로컬-개발)에 있다.
+환경 변수와 그 밖의 명령은 [docs/OPERATIONS.md](docs/OPERATIONS.md#로컬-개발)에 있다.
 
 ## 문서
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 구조, API, 화면 동작, 개인정보와 남용 방지, 알려진 한계
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): 로컬 개발, 환경 변수, 운영 명령, 로그, 검색 노출, 배포와 되돌리기
-- [docs/MODELS.md](docs/MODELS.md): 모델과 프롬프트, 모델 순서와 하루 상한, 무료 할당 실측
+- [docs/MODELS.md](docs/MODELS.md): 지금 모델 설정과 하루 상한, 프롬프트, 무료 할당 실측, 꺼 둔 유료 모델 순서
 - [docs/EVALUATION.md](docs/EVALUATION.md): 번역 품질 평가 세트(43문장)와 결과
 - [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md): 남은 일과 결정 사항
 

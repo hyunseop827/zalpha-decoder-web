@@ -29,8 +29,8 @@ npm run samples -- --out samples/new-run1.json
 - `--score <파일>`: 저장한 응답을 지금 규칙으로 다시 채점한다. 모델을 부르지 않는다. 규칙이나 문장을 고친 뒤에 쓴다.
 - `--compare <파일>`: 그 파일(전)과 이번 실행(후)을 검사별로 비교한다. 두 번 다 답한 문장만 비교한다.
 - `--out`에 이미 있는 파일을 주면 아무것도 보내지 않고 멈춘다. 할당을 써서 저장한 실행(`v5-run1.json` 등)을 덮어쓰지 않으려는 것이다.
-- 로컬 기본은 Claude Haiku 5.5다(`.dev.vars.example`의 `MODEL_PROVIDER=anthropic`, 2026-10-22 저녁부터). 호출마다 과금되므로(43문장 한 번에 약 $0.02, Sonnet이면 약 $0.2) 먼저 소유자에게 묻는다. `.dev.vars`에 `ANTHROPIC_API_KEY`가 있어야 한다. 없으면 첫 문장이 `model_unavailable`로 오고 그 자리에서 멈춘다.
-- 무료로 돌리려면 `npx wrangler dev --var MODEL_PROVIDER:workers-ai`로 띄운다([로컬 개발](OPERATIONS.md#로컬-개발)). 한 번 돌리는 데 무료 할당의 약 10%(약 1,000~1,100 neurons)를 쓴다. 운영 사이트의 보조 모델과 같은 할당이라 돌리기 전에 소유자에게 알린다.
+- 로컬 기본은 운영과 같은 Workers AI Gemma다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`, 2026-12-22부터). 한 번 돌리는 데 무료 할당의 약 10%(약 1,000~1,100 neurons)를 쓴다. 운영 사이트와 같은 할당이라 돌리기 전에 소유자에게 알린다. 로컬 상한이 UTC 하루 50회(`GLOBAL_DAILY_LIMIT=50`)라서 43문장과 재시도(최대 86회)가 다 들어가지 않는다. 평가를 돌릴 때는 `npx wrangler dev --var GLOBAL_DAILY_LIMIT:100`으로 띄운다([로컬 개발](OPERATIONS.md#로컬-개발)). 상한에 걸리면 그 문장에서 `daily_cap_reached`가 오고 그 자리에서 멈춘다.
+- Claude로 돌리려면(유료) `.dev.vars`에 `ANTHROPIC_API_KEY`를 넣고 `npx wrangler dev --var MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:200`으로 띄운다([로컬 개발](OPERATIONS.md#로컬-개발)). 호출마다 과금되므로(43문장 한 번에 약 $0.02, Sonnet이면 약 $0.2) 먼저 소유자에게 묻는다. 키가 없으면 첫 문장이 `model_unavailable`로 오고 그 자리에서 멈춘다.
 - 모델끼리 비교할 때는 `--var ANTHROPIC_MODEL:<모델 id>`를 더하고, 모델마다 새 로컬 저장소(`--persist-to`)를 쓴다. 캐시 키에 모델 이름이 없어서, 같은 저장소면 앞 모델의 답이 캐시에서 그대로 나온다.
 - 끝나면 stderr에 어느 모델이 몇 문장에 답했는지 찍힌다(예: `답한 모델: anthropic/claude-haiku-5-5 43개`. `DEBUG_META=1`일 때). Claude 호출이 있었으면 표 아래에 `Claude 호출 N회 예상 비용 약 $…` 줄도 찍힌다. 보조 모델이 답한 문장은 그 전에 실패한 Claude 시도(`meta.primary`)까지 더한다. 실패한 응답(`decode_failed`, `refused`, `model_busy` 등)은 사용량이 없어서 비용에 들어가지 않고, 그 개수를 따로 알려 준다. Claude가 두 번 거절한 문장은 표에 `오류 422 refused`로 남는다. `model_unavailable`은 실행을 멈추는 응답이라 이 개수에 들지 않는다.
 - 결과는 로컬 캐시에 `r:<PROMPT_VERSION>:` 키로 남는다. 프롬프트를 고쳤으면 `PROMPT_VERSION`을 올린다. 같은 프롬프트로 한 번 더 돌릴 때는 `npm run dev`를 끄고 로컬 캐시(`.wrangler/state/v3/kv`)를 지운다. stderr의 HIT/MISS로 확인한다.

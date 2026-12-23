@@ -23,8 +23,8 @@ const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 30;
 const DEFAULT_DAILY_LIMIT = 30;
 const DEFAULT_GLOBAL_DAILY_LIMIT = 400;
-// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 3000).
-// With Anthropic as the primary that pauses new decodes.
+// Paid calls cost money, so a missing or invalid PAID_DAILY_LIMIT means none (wrangler.jsonc sets 0
+// as well since 2026-12-22; it was 3000). With Anthropic as the primary that pauses new decodes.
 const DEFAULT_PAID_DAILY_LIMIT = 0;
 
 /** DAILY_LIMIT (per person), GLOBAL_DAILY_LIMIT (Workers AI calls) and PAID_DAILY_LIMIT (Anthropic calls), parsed. */
@@ -259,7 +259,8 @@ export async function handleDecode(
   //    gets one call (+1 retry) under its own cap: with MODEL_FALLBACK_ON "limits" only when the
   //    primary's cap, quota or credit ran out or it hit a 429, otherwise for any failure. Owner
   //    decisions: Workers AI first with a paid overflow (2026-10-19), then Anthropic first with the
-  //    free model as the backup (2026-10-22), used only for limits (later on 2026-10-22).
+  //    free model as the backup (2026-10-22), used only for limits (later on 2026-10-22), then
+  //    Workers AI alone, with no backup and no paid calls (2026-12-22, values in wrangler.jsonc).
   const fallbackOnLimitsOnly = (env.MODEL_FALLBACK_ON ?? "").trim() === "limits";
   const attempt = async (lane: Lane, create: () => ModelAdapter, logFields: Record<string, unknown>): Promise<Attempt> => {
     if (!(await lanes[lane].reserve())) return { called: false, failed: "daily_cap" };
@@ -394,7 +395,7 @@ export async function handleDecode(
   // Claude couldn't answer) isn't stored either: the same sentence gets Claude again once it is
   // back, and it saves KV writes. The KV free plan allows 1,000 writes per UTC day (about 976
   // answers next to the hourly popular.json): past that a put fails (store_error), the answer is
-  // still shown, and the same sentence is a new billed miss next time.
+  // still shown, and the same sentence is a new miss next time (a billed one when Anthropic answers).
   const freeBackup = fallback !== undefined && LANE[adapter.provider] === "free";
   if (!looksLikeContactInfo(text) && !freeBackup) {
     ctx.waitUntil(

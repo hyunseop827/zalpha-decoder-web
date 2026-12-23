@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Owner command: delete one cached translation, so the next visitor who sends that sentence gets a
-// fresh answer (one new model call: a billed Claude call with Anthropic first), instead of bumping
-// PROMPT_VERSION, which drops every cached sentence. Runs against the deployed KV through wrangler
-// (logged in with `npx wrangler login`).
+// fresh answer (one new model call: from the free allocation with Workers AI, a billed Claude call
+// with Anthropic first), instead of bumping PROMPT_VERSION, which drops every cached sentence. Runs
+// against the deployed KV through wrangler (logged in with `npx wrangler login`).
 //
 //   npm run uncache -- '문장'                      # the direction the site picks on its own
 //   npm run uncache -- '문장' --direction ko-en    # a visitor who flipped the toggle
@@ -143,4 +143,4 @@ console.log(`'${target.text}'의 저장된 번역을 지웠어요. (${place}, ${
 console.log(`지운 키: ${target.cacheKey}`);
 if (about) console.log(about);
 if (where === "--remote") console.log("사이트에는 1분쯤 안에 반영돼요. 그동안은 지운 번역이 나올 수 있어요.");
-console.log("다음 방문자가 이 문장을 넣으면 Claude를 한 번 새로 불러요. 유료 호출 1번이에요(약 $0.001).");
+console.log("다음 방문자가 이 문장을 넣으면 모델을 한 번 새로 불러요. Workers AI면 무료 할당에서 1번, Claude가 주 모델이면 유료 호출 1번이에요(약 $0.001).");

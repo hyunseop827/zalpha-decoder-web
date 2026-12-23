@@ -2,7 +2,31 @@
 
 모델과 프롬프트, 모델 순서와 하루 상한, Workers AI 무료 할당 실측을 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 명령과 로그는 [OPERATIONS.md](OPERATIONS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다.
 
-- 모델은 두 개다. 주 모델은 Anthropic Claude Haiku 5.5(`ANTHROPIC_MODEL` = `claude-haiku-5-5`), 보조 모델은 Workers AI `@cf/google/gemma-4-26b-a4b-it`(`WORKERS_AI_MODEL`)다. 순서와 상한은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
+> **2026-12-22 (소유자 결정)**: 지금은 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI가 번역하고, 유료 모델(Anthropic Claude)은 코드에 남아 있지만 부르지 않는다. 지금 설정은 바로 아래 "지금 설정"에 있다. "모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)" 절은 2026-10-22부터 2026-12-22까지 쓴 순서의 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
+
+## 지금 설정: 무료 모델만 (2026-12-22부터)
+
+- 새 문장은 Cloudflare Workers AI의 `@cf/google/gemma-4-26b-a4b-it`(`WORKERS_AI_MODEL`)가 번역한다. 보조 모델은 없다. `wrangler.jsonc`의 값은 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`(빈 값), `PAID_DAILY_LIMIT=0`이다.
+- Anthropic API는 부르지 않는다. 세 값이 저마다 막는다. `MODEL_PROVIDER`가 `workers-ai`라 주 모델이 Workers AI이고, `MODEL_FALLBACK`이 비어 보조가 없고(주 모델이 답하지 못한 `decode` 줄에 `paid: "off"`), `PAID_DAILY_LIMIT`가 `0`이라 유료 호출 자리를 잡을 수 없다. `ANTHROPIC_API_KEY` 시크릿이 남아 있어도 읽지 않는다. 매시 Cron과 `/api/popular`는 모델을 부르지 않는다.
+- 하루 상한: Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜, 재시도 포함)로 묶인다. 부르기 전에 자리를 먼저 잡고, 첫 시도가 실패하면 자리가 남아 있을 때만 한 번 더 부른다. 상한과 무료 할당(하루 10,000 neurons)은 둘 다 UTC 00:00, 한국 시간 오전 9시에 풀린다. 프롬프트 v6에서는 호출 약 345~370회면 할당이 끝나므로, 상한 400보다 할당이 먼저 바닥날 수 있다([실측](#실측-workers-ai-무료-쿼터로-하루-몇-건인가)).
+- 새 문장에 답하지 못할 때 방문자가 받는 응답:
+
+  | 이유 | 응답 |
+  | --- | --- |
+  | 하루 상한(400)이 참 | `503 daily_cap_reached`. `retry-after`는 한국 시간 오전 9시까지 남은 초 |
+  | 무료 할당 소진(`4006`) | `503 quota_exhausted`. 재시도하지 않는다 |
+  | 용량 부족·속도 제한(`3040`·429) | 1회 재시도한 뒤 `503 model_busy` |
+  | 그 밖의 Workers AI 오류(장애) | 1회 재시도한 뒤 `503 model_unavailable` |
+  | 쓸 수 없는 답(형식 오류, 빈 응답)이 두 번 | `502 decode_failed` |
+
+  `422 refused`는 Claude의 거절에서만 나오므로 지금은 나오지 않는다. 캐시된 문장은 어느 경우에도 계속 나온다.
+- 일시 정지: `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 번역이 모두 멈춘다(`new_decodes_paused`). `PAID_DAILY_LIMIT=0`은 지금은 아무것도 멈추지 않는다.
+- 캐시: 답은 KV에 30일 저장된다(연락처처럼 보이는 입력은 뺀다). 캐시 키에 모델 이름이 없어서, 2026-12-22 전에 Claude가 답해 저장된 번역은 만료될 때까지(최대 30일) 그대로 나간다.
+- 로그: 매시 `usage` 줄의 `free`가 Workers AI 호출 수다. 오늘 호출이 상한의 80%(320회) 이상이면 `usage_warning`(`kind: "free"`)이 찍힌다. `fallback_warning`은 Claude가 주 모델일 때만 찍히므로 지금은 찍히지 않는다. Workers AI의 장애나 속도 제한에는 한국어 `msg` 줄이 없다([로그](OPERATIONS.md#로그)).
+- 유료 순서로 되돌리기: `wrangler.jsonc`에서 `PAID_DAILY_LIMIT`를 다시 올리고(예전 값 3,000) `MODEL_PROVIDER=anthropic`, `MODEL_FALLBACK=workers-ai`로 바꾼다. `MODEL_PROVIDER`가 `anthropic`인데 `PAID_DAILY_LIMIT`가 `0`이면 새 번역이 모두 멈추므로 세 값을 함께 바꾼다. 운영 Worker에 유효한 `ANTHROPIC_API_KEY` 시크릿이 있어야 한다. 그때의 규칙과 비용은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
+
+## 프롬프트와 검증
+
 - Gemma는 이 작업에 추론(thinking)이 필요 없어서 끈다. 켜 두면 출력 1,400토큰을 전부 추론에 쓰고 빈 응답을 낸다(호출당 54.6 neurons 낭비).
 - 프롬프트: [`worker/prompts/decode.md`](../worker/prompts/decode.md). iOS 앱 프롬프트의 스타일·노트·안전 규칙을 바탕으로, 세 스타일을 한 번에 JSON으로 내도록 고쳤다. 프롬프트나 출력 형식, 입력 정규화(`normalizeInput`)를 바꾸면 [`worker/prompt-version.ts`](../worker/prompt-version.ts)의 `PROMPT_VERSION`을 올린다. 그러면 예전 캐시는 무시된다. 잘못된 번역 한 건만 고칠 때는 버전을 올리지 않고 그 문장만 지운다([저장된 번역 한 건 지우기](OPERATIONS.md#저장된-번역-한-건-지우기)). 지금은 v6다(2026-10-20). v6은 프롬프트 맨 앞에 모든 답이 지킬 점검 다섯 가지(뜻 그대로, 세기 그대로, 소리만 옮기지 않기, 유행어는 실제 뜻으로만, 번역 문장에 괄호 메모 넣지 않기)를 두었다. 밈 번역은 캐주얼 번역과 같은 뜻을 유행어로 말하게 했고, v5가 나쁜 예로 인용하던 문구는 뺐다. 그 전 v5(2026-10-19)는 이모지 금지, 근거 없는 유래 금지, 완화 표현 유지 등을 더한 것이다([후속 작업](FOLLOW-UP.md)의 모델 전환 단계). v5·v6 평가 결과와 평가 방법은 [번역 품질 평가 세트](EVALUATION.md#번역-품질-평가-세트-43문장)에 있다. 아래 Workers AI 실측 표는 v3로 잰 것이고, v6의 호출당 neurons는 표 아래 문단에, Claude의 호출당 비용은 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
 - 검증: zod 스키마에 더해, 세 표현과 `why`가 대상 언어로 쓰였는지 검사한다. 실패하면 문제점을 붙여 한 번 더 부른다. `terms`도 형식이 틀리면(표현 9개 이상, 60자가 넘는 표현, 300자가 넘는 설명 등) 답 전체가 검증 실패다. 형식이 맞으면 실패로 치지 않고 아래 순서로 걸러낸다([`worker/schema.ts`](../worker/schema.ts)의 `filterTerms`). 화면의 표현 풀이와 [인기 목록](ARCHITECTURE.md#인기-목록-표현-단위-집계) 집계는 걸러내고 남은 표현을 쓴다.
@@ -10,9 +34,12 @@
   - 남은 표현 중 원문에 들어 있는 것이 하나라도 있으면 그것만 남기고 나머지는 버린다. 들어 있는지는 대소문자·문장부호·띄어쓰기를 무시하고 글자가 이어져 있는지로 본다. 그래서 `cooked`의 `cook`은 원문에 있는 것으로 친다.
   - 원문에 들어 있는 표현이 하나도 없으면 원문에 없어도 모델이 준 표현을 그대로 둔다. 모델이 활용형 대신 기본형을 쓰는 일이 있어서다. 예: "킹받네 진짜"에 모델이 `킹받다` 하나만 주면 `킹받다`가 남고, 이 표기로 인기 목록에 세어진다. `킹받다`와 `진짜`를 함께 주면 원문에 있는 `진짜`만 남고 `킹받다`는 버린다.
   - 마지막으로 모델이 준 순서대로 5개까지만 남긴다.
-- Claude: 키는 Worker 시크릿 `ANTHROPIC_API_KEY`(`npx wrangler secret put ANTHROPIC_API_KEY`)다. 시스템 프롬프트는 프롬프트 캐시를 쓴다. 모델을 바꾸려면 `ANTHROPIC_MODEL`만 고친다(예: `claude-sonnet-5-5`. 호출당 비용이 Haiku의 10배가 넘는다). 유료 API이므로 모델이나 상한을 바꾸기 전에 비용을 확인한다.
 
 ## 모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)
+
+> **2026-12-22부터 꺼 둔 순서다.** 이 절은 2026-10-22부터 2026-12-22까지 쓴 순서(Claude 먼저, Gemma 보조)의 규칙과 비용을 적은 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다. 본문의 "지금"은 그때의 설정을 가리킨다. 지금 설정은 위 [지금 설정](#지금-설정-무료-모델만-2026-12-22부터)에 있다. Workers AI가 주 모델일 때의 규칙으로 적힌 것(재시도, `free_*` 값, 보조가 없을 때)은 지금도 그대로 맞다.
+
+- Claude: 키는 Worker 시크릿 `ANTHROPIC_API_KEY`(`npx wrangler secret put ANTHROPIC_API_KEY`)다. 시스템 프롬프트는 프롬프트 캐시를 쓴다. 모델을 바꾸려면 `ANTHROPIC_MODEL`만 고친다(예: `claude-sonnet-5-5`. 호출당 비용이 Haiku의 10배가 넘는다). 유료 API이므로 모델이나 상한을 바꾸기 전에 비용을 확인한다.
 
 소유자 결정(2026-10-22): 새 문장은 Claude Haiku 5.5(`MODEL_PROVIDER=anthropic`)가 번역한다. 무료 모델 Workers AI Gemma(`MODEL_FALLBACK=workers-ai`)는 Claude가 한도에 닿았을 때만 대신한다(`MODEL_FALLBACK_ON=limits`). 같은 날 11:46에 Claude 먼저로 바꿨을 때는 Claude가 어떤 이유로든 답하지 못하면 Gemma가 대신했고, 저녁에 "Claude 고정, 크레딧이나 한도가 다 차면 Gemma"로 좁혔다. 2026-10-19부터 그 전환까지는 반대였다. 무료 모델이 먼저 하고, 무료 쪽이 답하지 못한 요청만 Claude가 하루 100회까지 맡았다. 순서와 규칙은 변수 세 개로 정하므로 코드를 고치지 않고 바꿀 수 있다.
 
@@ -113,13 +140,13 @@
 - 낮게 나온 호출은 43번 중 v5에서 8·9번, v6에서 4·6·13번이었다. 실행 평균(v5 23.7·23.3, v6 25.9·25.4·23.7)은 이 횟수에 따라 오르내렸다.
 - 낮은 호출을 빼고 보면 v5는 약 25.5, v6은 약 26.9로 v6이 약 5% 더 든다. 모든 호출이 26.9라면 무료 할당으로 하루 약 370건이고, 가장 비싼 호출(29.0) 기준으로는 약 345건이다.
 
-그래서 v6에서는 Workers AI를 많이 부르는 날 상한 400에 닿기 전에 무료 할당이 먼저 바닥날 수 있다. 지금은 Workers AI가 Claude가 한도에 닿은 요청만 맡는 보조라서, 할당이 바닥난 뒤에는 그런 요청에 답할 모델이 없다. 상한을 낮출지는 [후속 작업](FOLLOW-UP.md)에 있다.
+그래서 v6에서는 Workers AI를 많이 부르는 날 상한 400에 닿기 전에 무료 할당이 먼저 바닥날 수 있다. 2026-12-22부터 Workers AI가 새 문장을 모두 맡으므로, 할당이 바닥나면 한국 시간 오전 9시까지 새 번역이 `quota_exhausted`로 멈춘다(캐시된 문장은 계속 나온다). 상한을 낮출지는 [후속 작업](FOLLOW-UP.md)에 있다.
 
 다른 무료 한도와 비교:
 
 | 한도 (무료 플랜) | 이 서비스의 사용량 | 여유 |
 | --- | --- | --- |
-| Workers AI 10,000 neurons/일 | 보조로 부른 호출 1건당 약 22.6(v3), v6은 약 25~27. Claude가 답한 새 문장은 0 | 보조로 하루 약 370~400건 (`GLOBAL_DAILY_LIMIT` 400으로 묶음). 지금 Gemma는 Claude가 한도에 닿았을 때만 부른다 |
-| KV 쓰기 1,000/일 | 저장하는 새 답 1건당 1 + 매시 `popular.json` 24/일 | 새 답 약 976건/일. 넘으면 답은 나가지만 저장하지 못한다(`store_error`) |
-| D1 쓰기 100,000행/일 | 새 문장 1건당 색인까지 세면 최대 약 38행(2026-10-22 실측). 표의 행만 세면 제한·상한 2행에 처음 세는 표현 1개당 3행이지만, D1은 색인 쓰기도 센다 | 새 문장 약 2,500건/일. 넘으면 `storage_limit`. 지금 새 문장 수를 먼저 묶는 것은 이 두 한도다(Claude 상한 3,000회보다 먼저 닿는다) |
+| Workers AI 10,000 neurons/일 | 호출 1건당 약 22.6(v3), v6은 약 25~27. 2026-12-22부터 새 문장은 모두 여기서 나간다 | v6 기준 하루 호출 약 345~370회에서 할당이 끝난다. 호출 수는 `GLOBAL_DAILY_LIMIT` 400으로 묶는다 |
+| KV 쓰기 1,000/일 | 저장하는 새 답 1건당 1 + 매시 `popular.json` 24/일 | 새 답 약 976건/일. 넘으면 답은 나가지만 저장하지 못한다(`store_error`). 지금은 새 답이 하루 400건(Workers AI 상한)을 넘지 못해 닿지 않는다 |
+| D1 쓰기 100,000행/일 | 새 문장 1건당 색인까지 세면 최대 약 38행(2026-10-22 실측). 표의 행만 세면 제한·상한 2행에 처음 세는 표현 1개당 3행이지만, D1은 색인 쓰기도 센다 | 새 문장 약 2,500건/일. 넘으면 `storage_limit`. 지금은 새 문장만 보면 Workers AI 상한 400이 훨씬 먼저 닿는다(400건이면 약 15,000행). Claude가 주 모델이던 때에는 상한 3,000회보다 KV·D1 한도가 먼저였다 |
 | Workers 요청 100,000/일 | `/api/*`만 셈 | 약 10만 요청/일 |
