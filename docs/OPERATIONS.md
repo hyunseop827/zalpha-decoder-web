@@ -1,6 +1,6 @@
 # 운영과 배포
 
-로컬에서 돌리는 법, 환경 변수, 소유자 명령, 로그, 검색 노출 스위치, 배포와 되돌리기를 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 모델은 [MODELS.md](MODELS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다.
+로컬에서 돌리는 법, 환경 변수, 소유자 명령, 로그, 검색 노출 스위치, 배포와 되돌리기를 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 모델은 [MODELS.md](MODELS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다. 이 문서에서 "2026-12-22부터"는 그날 결정한 무료 전용 설정을 가리킨다. 설정을 바꾼 커밋은 2026-12-23이고, 운영 사이트에는 그 커밋이 배포된 때부터 적용된다.
 
 ## 로컬 개발
 
@@ -39,10 +39,10 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 | `WORKERS_AI_JSON_MODE` | `off` | `off`, `json_object`, `json_schema` |
 | `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic 모델. 비우면 `claude-haiku-5-5`. `MODEL_PROVIDER`나 `MODEL_FALLBACK`이 `anthropic`일 때만 쓰인다(운영에서는 지금 쓰이지 않는다) |
 | `DAILY_LIMIT` | `30` | 한 사람(IPv4 주소, IPv6 `/64`)이 한국 날짜 하루에 할 수 있는 새 디코드 수. `0`이면 새 디코드를 모두 멈춘다(캐시 적중은 계속) |
-| `GLOBAL_DAILY_LIMIT` | `400` | 모든 사람을 합친 UTC 날짜 하루 Workers AI 호출 수(주 모델이든 보조든, 재시도 포함). 무료 할당 안에 머물기 위한 값이다. `0`이면 Workers AI를 부르지 않는다. 지금처럼 Workers AI가 주 모델이면 새 디코드가 모두 멈추고, 보조면 보조만 꺼진다. 로컬은 `50`(운영 사이트와 같은 할당을 쓰므로 낮게 둔다) |
+| `GLOBAL_DAILY_LIMIT` | `400` | 모든 사람을 합친 UTC 날짜 하루 Workers AI 호출 수(주 모델이든 보조든, 재시도 포함). 무료 할당(하루 10,000 neurons)에 맞춰 잡은 값이지만, 프롬프트 v6에서는 빠르면 약 345~370회에서 할당이 끝나서 400회가 모두 할당 안에 들지 않을 수 있다. 무료 플랜에서는 그 뒤 호출이 실패할 뿐 과금되지 않고, Workers Paid에서는 넘는 만큼 과금된다([지금 설정](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)). `0`이면 Workers AI를 부르지 않는다. 지금처럼 Workers AI가 주 모델이면 새 디코드가 모두 멈추고, 보조면 보조만 꺼진다. 로컬은 `50`(운영 사이트와 같은 할당을 쓰므로 낮게 둔다) |
 | `MODEL_FALLBACK` | 빈 값 | 보조 모델. 주 모델이 답하지 못할 때 1회(+재시도 1회) 부를 다른 쪽 모델(`workers-ai` 또는 `anthropic`). 언제 부를지는 `MODEL_FALLBACK_ON`이 정한다. 비었거나, 모르는 값이거나, 주 모델과 같으면 보조가 없다. 2026-12-22부터 빈 값이라 보조가 없다(그 전에는 `workers-ai`). 로컬도 빈 값이다 |
 | `MODEL_FALLBACK_ON` | `limits` | 보조 모델을 부르는 때. `limits`: 주 모델의 상한·무료 할당·크레딧(Console 월 사용 한도 포함)이 떨어졌거나 속도 제한(429)에 걸렸을 때만 부른다. 장애·요청 거절·키 없음·쓸 수 없는 답·두 번 거절이면 부르지 않는다(`decode` 줄에 `free: "not_limit"`). 그 밖의 값(비었거나 줄이 없을 때 포함)은 `any`: 주 모델이 어떤 이유로든 답하지 못하면 부른다. 지금은 운영에도 보조가 없어서 이 값은 쓰이지 않는다. 로컬(`.dev.vars.example`)에는 이 줄이 없어 `limits`지만, 보조가 없으므로 상관없다. 테스트는 `any` |
-| `PAID_DAILY_LIMIT` | `0` | 모든 사람을 합친 한국 날짜 하루 Claude 호출 수(주 모델이든 보조든, 재시도 포함). `0`이면 Claude를 부르지 않는다. 2026-12-22부터 `0`이다. Claude가 주 모델일 때 `0`이면 새 디코드가 모두 멈추고, Claude가 보조면 보조만 꺼진다. 2026-10-22 저녁부터 2026-12-23에 설정을 바꿀 때까지는 `3000`이었다. 1회 약 $0.0004~0.001이라 다 써도 하루 약 $1.2~3이고, 무료 플랜에서는 KV·D1 하루 한도 때문에 3,000회를 다 쓰기 전에 캐시 저장과 새 번역이 먼저 멈춘다([모델 순서와 상한](MODELS.md#모델-순서와-상한-anthropic-먼저-무료-모델-보조)). 로컬도 `0` |
+| `PAID_DAILY_LIMIT` | `0` | 모든 사람을 합친 한국 날짜 하루 Claude 호출 수(주 모델이든 보조든, 재시도 포함). `0`이면 Claude를 부르지 않는다. 2026-12-22부터 `0`이다. Claude가 주 모델일 때 `0`이면 새 디코드가 모두 멈추고, Claude가 보조면 보조만 꺼진다. 2026-10-22 저녁부터 이 설정이 배포되기 전까지는 `3000`이었다. 1회 약 $0.0004~0.001이라 다 써도 하루 약 $1.2~3이고, 무료 플랜에서는 KV·D1 하루 한도 때문에 3,000회를 다 쓰기 전에 캐시 저장과 새 번역이 먼저 멈춘다([모델 순서와 상한](MODELS.md#모델-순서와-상한-anthropic-먼저-무료-모델-보조)). 로컬도 `0` |
 | `POPULAR_MIN_COUNT` | `3` | 인기 목록에 오르는 최소 그달 합계 |
 | `ALLOWED_ORIGINS` | `https://zalpha-decoder-web.hs827.workers.dev` | 쉼표로 구분. 값이 있으면 다른 출처의 POST를 막는다. 로컬은 `.dev.vars`에서 빈 값으로 덮어써 끈다 |
 | `DEBUG_META` | `0` | `1`이면 응답에 provider·model·토큰·neurons를 넣는다. 보조 모델이 답했으면 그 전에 실패한 주 모델의 시도도 `primary`에 넣는다 |
@@ -245,7 +245,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 - `count` 줄에서 처음 찾은 표현은 `counted`로, 같은 날 다시 찾은 표현은 `already_seen`으로 잡히는지 본다. `caution`이 붙거나 연락처처럼 보이는 문장은 `skipped`가 찍힌다.
 - 정각이 지나면 `/api/popular`의 `generated_at`이 바뀌고, 같은 정각에 `cleanup`과 `popular_rebuilt` 로그가 찍히는지 본다.
 - 같은 정각에 `usage` 줄(어제·오늘 Workers AI·Claude 호출 수)이 찍히는지 본다.
-- 새 문장의 `decode` 줄에 `provider: "workers-ai"`가 찍히고 `fallback`이 없는지 본다(2026-12-22부터). `provider: "anthropic"`이 보이면 `MODEL_PROVIDER`나 `MODEL_FALLBACK`이 `wrangler.jsonc`와 다르게 들어가 있는 것이다. 대시보드(Worker → Settings → Variables and Secrets)의 값과 `wrangler.jsonc`를 견주어 본다. D1에서는 `paid_daily`에 새 날짜의 행이 생기지 않아야 한다.
+- 새 문장의 `decode` 줄에 `provider: "workers-ai"`가 찍히고 `fallback`이 없는지 본다(2026-12-22부터). `provider: "anthropic"`이 보이면 `MODEL_PROVIDER`나 `MODEL_FALLBACK`이 `wrangler.jsonc`와 다르게 들어가 있는 것이다. 대시보드(Worker → Settings → Variables and Secrets)의 값과 `wrangler.jsonc`를 견주어 본다. D1에서는 배포 뒤로 `paid_daily`의 호출 수가 늘지 않아야 한다. 배포한 날(한국 날짜)의 행은 배포 전에 Claude를 부른 만큼 이미 있을 수 있고, 그다음 날부터는 새 행이 생기지 않는다.
 - Claude가 주 모델일 때의 확인(지금은 해당 없음): 새 문장의 `decode` 줄에 `provider: "anthropic"`이 찍히고 `fallback`이 없는지 본다. `model_skipped` 줄이 있으면 키가 없는 것이다(`limits` 설정에서는 새 문장이 모두 실패하므로 바로 넣는다). `decode` 줄이 `failed`와 `free: "not_limit"`으로 끝나면 그 앞의 Claude `model_call` 줄의 `error`와 `msg`를 본다. `config`(msg "AI 요청이 거절됐어요…")면 키·권한·실행 지역 문제이고, `unavailable`(msg "Claude가 재시도에서도 응답하지 않았어요…")이면 Anthropic 장애·과부하라 기다리면 된다. `provider: "workers-ai"`와 `fallback`이 보이면 Claude가 한도에 닿은 것이다. `paid_credit`이면 크레딧이나 Console 월 사용 한도(msg "Anthropic 크레딧이 떨어졌거나…"), `paid_failed`면 429(msg "Claude가 요청 한도(429)에 걸렸어요…"), `paid_cap`이면 하루 상한이다. D1만 볼 때는, Claude를 부르기 전에 `paid_daily`에 1을 먼저 더하므로 키가 틀려도 행이 생긴다는 점에 주의한다.
 - Claude가 주 모델일 때만: Claude 429나 거절은 일부러 만들 수 없으니, 생겼을 때 본다.
   - 429: Claude `model_call`이 `error: "rate_limited"`(`attempt` 1만, `retry_after`가 붙을 수 있다)이고, 바로 다음에 Workers AI `model_call`(`fallback: "paid_failed"`)이 와야 한다. Claude의 `attempt` 2는 없어야 한다.

@@ -2,7 +2,7 @@
 
 모델과 프롬프트, 모델 순서와 하루 상한, Workers AI 무료 할당 실측을 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 명령과 로그는 [OPERATIONS.md](OPERATIONS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다.
 
-> **2026-12-22 (소유자 결정)**: 지금은 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI가 번역하고, 유료 모델(Anthropic Claude)은 코드에 남아 있지만 부르지 않는다. 지금 설정은 바로 아래 "지금 설정"에 있다. "모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)" 절은 2026-10-22부터 2026-12-22까지 쓴 순서의 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
+> **2026-12-22 (소유자 결정)**: 지금은 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI가 번역하고, 유료 모델(Anthropic Claude)은 코드에 남아 있지만 부르지 않는다. 지금 설정은 바로 아래 "지금 설정"에 있다. "모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)" 절은 2026-10-22부터 이 설정이 배포되기 전까지 쓴 순서의 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
 >
 > 날짜에 대해: 결정한 날이 2026-12-22이고, 설정을 바꾼 커밋은 2026-12-23이다. 운영 사이트에는 그 커밋이 `main`에 push되어 배포된 때부터 적용되고, 그때까지는 Claude가 먼저 답했다. 문서에서 "2026-12-22부터"라고 한 것은 이 결정에 따른 설정을 가리킨다.
 
@@ -10,13 +10,13 @@
 
 - 새 문장은 Cloudflare Workers AI의 `@cf/google/gemma-4-26b-a4b-it`(`WORKERS_AI_MODEL`)가 번역한다. 보조 모델은 없다. `wrangler.jsonc`의 값은 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`(빈 값), `PAID_DAILY_LIMIT=0`이다.
 - Anthropic API는 부르지 않는다. 세 값이 저마다 막는다. `MODEL_PROVIDER`가 `workers-ai`라 주 모델이 Workers AI이고, `MODEL_FALLBACK`이 비어 보조가 없고(주 모델이 답하지 못한 `decode` 줄에 `paid: "off"`), `PAID_DAILY_LIMIT`가 `0`이라 유료 호출 자리를 잡을 수 없다. `ANTHROPIC_API_KEY` 시크릿이 남아 있어도 읽지 않는다. 매시 Cron과 `/api/popular`는 모델을 부르지 않는다. 이 잠금은 이 설정이 든 버전에만 걸린다. 그보다 앞선 버전으로 되돌리면 그 버전의 값으로 돈다([되돌리기와 복구](OPERATIONS.md#되돌리기와-복구)).
-- 하루 상한: Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜, 재시도 포함)로 묶인다. 부르기 전에 자리를 먼저 잡고, 첫 시도가 실패하면 자리가 남아 있을 때만 한 번 더 부른다. 상한과 무료 할당(하루 10,000 neurons)은 둘 다 UTC 00:00, 한국 시간 오전 9시에 풀린다. 프롬프트 v6에서는 호출 약 345~370회면 할당이 끝나므로, 상한 400보다 할당이 먼저 바닥날 수 있다([실측](#실측-workers-ai-무료-쿼터로-하루-몇-건인가)).
+- 하루 상한: Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜, 재시도 포함)로 묶인다. 부르기 전에 자리를 먼저 잡고, 첫 시도가 실패하면 자리가 남아 있을 때만 한 번 더 부른다. 실패한 호출(장애, 속도 제한, 할당 소진)도 자리를 쓰고, 그 자리는 돌려주지 않는다. 그 사람의 일일 제한은 돌려주므로 같은 사람이 계속 다시 시도할 수 있고, 장애가 길거나 할당이 끝난 뒤에는 실패한 호출만으로 그날 상한(400)이 찰 수 있다. 그러면 Workers AI가 돌아와도 한국 시간 오전 9시까지 `daily_cap_reached`다. 상한과 무료 할당(하루 10,000 neurons)은 둘 다 UTC 00:00, 한국 시간 오전 9시에 풀린다. 프롬프트 v6에서는 빠르면 호출 약 345\~370회에서(실행 평균으로는 약 385\~420회) 할당이 끝나므로, 상한 400보다 할당이 먼저 바닥날 수 있다([실측](#실측-workers-ai-무료-쿼터로-하루-몇-건인가)). 할당이 바닥났을 때 호출이 `4006`으로 실패하는 것은 Workers Free 플랜에서이고, Workers Paid 계정에서는 실패하지 않고 넘는 만큼 과금된다.
 - 새 문장에 답하지 못할 때 방문자가 받는 응답:
 
   | 이유 | 응답 |
   | --- | --- |
   | 하루 상한(400)이 참 | `503 daily_cap_reached`. `retry-after`는 한국 시간 오전 9시까지 남은 초 |
-  | 무료 할당 소진(`4006`) | `503 quota_exhausted`. 재시도하지 않는다 |
+  | 무료 할당 소진(2026-10-20에 본 오류 번호는 `4006`. Cloudflare의 Workers AI 오류 표에는 같은 문구가 `3036`·HTTP 429로 적혀 있다(2026-12-23 확인). 코드는 번호가 아니라 `daily free allocation`·`neurons` 문구로도 판별한다) | `503 quota_exhausted`. 재시도하지 않는다 |
   | 용량 부족·속도 제한(`3040`·429) | 1회 재시도한 뒤 `503 model_busy` |
   | 그 밖의 Workers AI 오류(장애) | 1회 재시도한 뒤 `503 model_unavailable` |
   | 쓸 수 없는 답(형식 오류, 빈 응답)이 두 번 | `502 decode_failed` |
@@ -25,7 +25,7 @@
 - 일시 정지: `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 번역이 모두 멈춘다(`new_decodes_paused`). `PAID_DAILY_LIMIT=0`은 지금은 아무것도 멈추지 않는다.
 - 캐시: 답은 KV에 30일 저장된다(연락처처럼 보이는 입력은 뺀다). 캐시 키에 모델 이름이 없어서, 이 설정이 배포되기 전에 Claude가 답해 저장된 번역은 만료될 때까지(최대 30일) 그대로 나간다.
 - 로그: 매시 `usage` 줄의 `free`가 Workers AI 호출 수다. 오늘 호출이 상한의 80%(320회) 이상이면 `usage_warning`(`kind: "free"`)이 찍힌다. `fallback_warning`은 Claude가 주 모델일 때만 찍히므로 지금은 찍히지 않는다. Workers AI의 장애나 속도 제한에는 한국어 `msg` 줄이 없다([로그](OPERATIONS.md#로그)).
-- 유료 순서로 되돌리기: `wrangler.jsonc`에서 `PAID_DAILY_LIMIT`를 다시 올리고(예전 값 3,000) `MODEL_PROVIDER=anthropic`, `MODEL_FALLBACK=workers-ai`로 바꾼다. `MODEL_PROVIDER`가 `anthropic`인데 `PAID_DAILY_LIMIT`가 `0`이면 새 번역이 모두 멈추므로 세 값을 함께 바꾼다. 운영 Worker에 유효한 `ANTHROPIC_API_KEY` 시크릿이 있어야 한다. 그때의 규칙과 비용은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
+- 유료 순서로 되돌리기: `wrangler.jsonc`에서 `PAID_DAILY_LIMIT`를 다시 올리고(예전 값 3,000) `MODEL_PROVIDER=anthropic`, `MODEL_FALLBACK=workers-ai`로 바꾼다. `MODEL_PROVIDER`가 `anthropic`인데 `PAID_DAILY_LIMIT`가 `0`이면 새 번역이 모두 멈추므로 세 값을 함께 바꾼다. 운영 Worker에 유효한 `ANTHROPIC_API_KEY` 시크릿이 있어야 한다. 화면의 `daily_cap_reached` 문구도 끝을 "한국 시간 자정이나 오전 9시에 다시 열려요."로 되돌린다(`src/scripts/page-rules.ts`. Claude 상한은 한국 자정에 풀린다. [오류 문구](ARCHITECTURE.md#오류-문구)). 그때의 규칙과 비용은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
 
 ## 프롬프트와 검증
 
@@ -39,7 +39,7 @@
 
 ## 모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)
 
-> **2026-12-22부터 꺼 둔 순서다.** 이 절은 2026-10-22부터 2026-12-22까지 쓴 순서(Claude 먼저, Gemma 보조)의 규칙과 비용을 적은 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다. 본문의 "지금"은 그때의 설정을 가리킨다. 지금 설정은 위 [지금 설정](#지금-설정-무료-모델만-2026-12-22부터)에 있다. Workers AI가 주 모델일 때의 규칙으로 적힌 것(재시도, `free_*` 값, 보조가 없을 때)은 지금도 그대로 맞다.
+> **2026-12-22부터 꺼 둔 순서다.** 이 절은 2026-10-22부터 지금 설정이 배포되기 전까지 쓴 순서(Claude 먼저, Gemma 보조)의 규칙과 비용을 적은 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다. 본문의 "지금"은 그때의 설정을 가리킨다. 지금 설정은 위 [지금 설정](#지금-설정-무료-모델만-2026-12-22부터)에 있다. Workers AI가 주 모델일 때의 규칙으로 적힌 것(재시도, `free_*` 값, 보조가 없을 때)은 지금도 그대로 맞다.
 
 - Claude: 키는 Worker 시크릿 `ANTHROPIC_API_KEY`(`npx wrangler secret put ANTHROPIC_API_KEY`)다. 시스템 프롬프트는 프롬프트 캐시를 쓴다. 모델을 바꾸려면 `ANTHROPIC_MODEL`만 고친다(예: `claude-sonnet-5-5`. 호출당 비용이 Haiku의 10배가 넘는다). 유료 API이므로 모델이나 상한을 바꾸기 전에 비용을 확인한다.
 
@@ -148,7 +148,7 @@
 
 | 한도 (무료 플랜) | 이 서비스의 사용량 | 여유 |
 | --- | --- | --- |
-| Workers AI 10,000 neurons/일 | 호출 1건당 약 22.6(v3), v6은 약 25~27. 2026-12-22부터 새 문장은 모두 여기서 나간다 | v6 기준 하루 호출 약 345~370회에서 할당이 끝난다. 호출 수는 `GLOBAL_DAILY_LIMIT` 400으로 묶는다 |
+| Workers AI 10,000 neurons/일 | 호출 1건당 약 22.6(v3). v6은 낮게 나온 호출을 빼면 약 27\~29, 실행 평균은 약 24\~26. 2026-12-22부터 새 문장은 모두 여기서 나간다 | v6 기준 하루 호출 약 345\~370회(실행 평균으로는 약 385\~420회)에서 할당이 끝난다. 호출 수는 `GLOBAL_DAILY_LIMIT` 400으로 묶는다 |
 | KV 쓰기 1,000/일 | 저장하는 새 답 1건당 1 + 매시 `popular.json` 24/일 | 새 답 약 976건/일. 넘으면 답은 나가지만 저장하지 못한다(`store_error`). 지금은 새 답이 하루 400건(Workers AI 상한)을 넘지 못해 닿지 않는다 |
 | D1 쓰기 100,000행/일 | 새 문장 1건당 색인까지 세면 최대 약 38행(2026-10-22 실측). 표의 행만 세면 제한·상한 2행에 처음 세는 표현 1개당 3행이지만, D1은 색인 쓰기도 센다 | 새 문장 약 2,500건/일. 넘으면 `storage_limit`. 지금은 새 문장만 보면 Workers AI 상한 400이 훨씬 먼저 닿는다(400건이면 약 15,000행). Claude가 주 모델이던 때에는 상한 3,000회보다 KV·D1 한도가 먼저였다 |
 | Workers 요청 100,000/일 | `/api/*`만 셈 | 약 10만 요청/일 |
