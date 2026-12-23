@@ -392,7 +392,7 @@ describe("POST /api/decode", () => {
       body: JSON.stringify({ text: "hi" }),
     });
     const { value: res, events } = await logged(() =>
-      handleDecode(req, { ...env, ALLOWED_ORIGINS: "https://zalphadecoder.com" }, ctx, deps(new FakeAdapter([]))),
+      handleDecode(req, { ...env, ALLOWED_ORIGINS: "https://example.com" }, ctx, deps(new FakeAdapter([]))),
     );
     expect(res.status).toBe(403);
     expect(((await res.json()) as any).error.code).toBe("forbidden_origin");

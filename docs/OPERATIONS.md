@@ -57,7 +57,7 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 | 이름 | 설명 |
 | --- | --- |
 | `PUBLIC_TURNSTILE_SITE_KEY` | Turnstile 사이트 키. 비우면 테스트 키를 쓴다 |
-| `SITE_URL` | 정식 도메인(예: `https://zalphadecoder.com`). 있으면 canonical, og:url, og:image가 들어간다 |
+| `SITE_URL` | 정식 도메인(예: `https://example.com`). 있으면 canonical, og:url, og:image가 들어간다 |
 | `PUBLIC_ALLOW_INDEXING` | `true`일 때만 검색 엔진 노출을 허용한다. 비우거나 다른 값이면 막는다. 링크 공유 베타 동안에는 비워 둔다([검색 노출](#검색-노출)) |
 
 ## 운영 명령
