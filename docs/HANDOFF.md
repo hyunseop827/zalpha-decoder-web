@@ -1,6 +1,6 @@
 # 다음 세션 인계 (2026-10-19 저녁)
 
-> **2026-12-22 추가**: 소유자 결정으로 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI(Gemma)가 번역하고, Claude는 코드에 남아 있지만 부르지 않는다(`MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=` 빈 값, `PAID_DAILY_LIMIT=0`). 그래서 바로 아래 2026-10-22 추가를 포함해 이 문서에서 Claude를 기본 모델로 말하는 곳과 유료 비용 이야기는 지난 내용이다. 지금 설정은 [`MODELS.md`](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)에 있다. 같은 때(2026-12-23) README를 짧게 줄이고 나머지를 `docs/`의 [`ARCHITECTURE.md`](ARCHITECTURE.md), [`OPERATIONS.md`](OPERATIONS.md), [`MODELS.md`](MODELS.md), [`EVALUATION.md`](EVALUATION.md)로 옮겼다. 이 문서는 2026-10-19 저녁의 기록이라 본문은 고치지 않았다. 본문의 "링크로만 공유하는 베타"도 그때 표현이다. 지금은 주소를 아는 사람이면 누구나 사이트를 쓸 수 있고, 검색 엔진에는 `noindex`로 일부러 노출하지 않는다. 본문에 적힌 배포된 커밋이나 되돌릴 대상도 그때 것이니, 지금 것은 git 기록과 대시보드에서 본다.
+> **2026-12-22 추가**: 소유자 결정으로 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI(Gemma)가 번역하고, Claude는 코드에 남아 있지만 부르지 않는다(`MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=` 빈 값, `PAID_DAILY_LIMIT=0`). 그래서 바로 아래 2026-10-22 추가를 포함해 이 문서에서 Claude를 기본 모델로 말하는 곳과 유료 비용 이야기는 지난 내용이다. 지금 설정은 [`MODELS.md`](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)에 있다. 같은 때(2026-12-23) README를 짧게 줄이고 나머지를 `docs/`의 [`ARCHITECTURE.md`](ARCHITECTURE.md), [`OPERATIONS.md`](OPERATIONS.md), [`MODELS.md`](MODELS.md), [`EVALUATION.md`](EVALUATION.md)로 옮겼다. 이 문서는 2026-10-19 저녁의 기록이라, 본문은 README를 가리키던 곳에 지금 문서를 적어 넣은 것 말고는 고치지 않았다. 본문의 "링크로만 공유하는 베타"도 그때 표현이다. 지금은 주소를 아는 사람이면 누구나 사이트를 쓸 수 있고, 검색 엔진에는 `noindex`로 일부러 노출하지 않는다. 본문에 적힌 배포된 커밋이나 되돌릴 대상도 그때 것이니, 지금 것은 git 기록과 대시보드에서 본다.
 >
 > **2026-10-22 추가**: 기본 모델을 Anthropic(Claude Haiku 5.5)으로 바꿨다. 무료 모델(Gemma)은 Claude가 답하지 못할 때만 쓰는 보조다. push한 뒤의 확인은 [`FOLLOW-UP.md`](FOLLOW-UP.md) "지금 꼭 할 일" 1번에 있다. 그 전에 프롬프트 v6이 든 `main`은 2026-10-22 10:47(한국 시간)에 push돼 10:49에 배포됐다(그때는 Gemma가 기본). 그래서 아래의 "모델" 설명, "push 전"이라는 말, 비용 이야기, "정할 것"의 "Claude 전체 전환(3단계) 시점"은 지난 내용이다. 지금 순서와 상한은 [`MODELS.md`](MODELS.md) "모델 순서와 상한"에 있다. 남은 일은 FOLLOW-UP 맨 위 "지금 꼭 할 일"과 끝 쪽 "2026-10-22 점검에서 남은 것"에 있다. 같은 날 점검에서 나온 것 가운데 전환에 걸리는 것은 함께 고쳤다.
 >
@@ -93,7 +93,7 @@
 **1. 번역 품질 평가 세트**(약 40문장, 규칙 채점)를 만들고 프롬프트를 조정한다. → **했다(2026-10-19~20, 두 번째 세션).** 43문장 평가 세트와 채점 스크립트를 만들었고 결과는 [`EVALUATION.md`](EVALUATION.md) "번역 품질 평가 세트", 남은 일은 FOLLOW-UP "번역 품질"에 있다. 아래는 처음 계획할 때의 메모다.
 - 예: `chopped`(못생겼다)가 들어간 문장의 밈 번역이 "폼 미쳤음"(칭찬)으로 나와 뜻이 반대였다.
 - 이미 있는 도구가 있다: `npm run samples`(`scripts/samples.json` 20문장, 원본 응답은 `samples/latest.json`). 다른 터미널에 `npm run dev`가 떠 있어야 한다. 평가 세트는 이걸 넓혀서 만든다.
-- 기준선은 v5로 새로 돌린 결과를 쓴다. README의 샘플 표(지금은 [`EVALUATION.md`](EVALUATION.md))는 v3 결과라서 이모지가 섞여 있다.
+- 기준선은 v5로 새로 돌린 결과를 쓴다. README의 샘플 표는 v3 결과라서 이모지가 섞여 있다(그 표는 2026-12-23에 [`EVALUATION.md`](EVALUATION.md)로 옮겼고, 지금은 v6 결과다).
 - 로컬 KV에 결과가 `r:<PROMPT_VERSION>:…` 키로 캐시된다. 프롬프트를 고칠 때마다 `PROMPT_VERSION`을 올리거나 로컬 캐시를 비워야 새 결과가 나온다(stderr의 HIT/MISS로 확인).
 - 로컬에서 돌려도 Workers AI는 운영과 같은 계정의 무료 할당(하루 10,000 뉴런)을 쓴다. 한 번 돌리는 데 약 9%가 든다. 할당이 바닥나면 운영 요청이 유료 보충으로 넘어갈 수 있으니, 돌리기 전에 소유자에게 알린다.
 - 로컬 `.dev.vars`에는 Anthropic 키가 없다. 유료 모델과 비교하려면 예상 비용 승인과 소유자의 키 추가가 둘 다 필요하다.

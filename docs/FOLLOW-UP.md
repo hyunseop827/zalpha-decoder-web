@@ -87,7 +87,7 @@
   4. Build variables에 `SITE_URL` 설정 후 다시 빌드
   5. workers.dev 주소 정리
 - [x] Worker 이름을 `zalpha-decoder-api`에서 `zalpha-decoder-web`으로 바꿨다(2026-10-19, 대시보드에서 이름 변경). 비밀값·바인딩·빌드 연결은 그대로 넘어왔다. 주소는 `https://zalpha-decoder-web.hs827.workers.dev`다. `wrangler.jsonc`의 `name`과 `ALLOWED_ORIGINS`, Turnstile 호스트 이름을 새 주소에 맞췄다.
-- [ ] 도메인이 생기면 무료 WAF 요청 제한 규칙 1개를 `/api/*`에 건다. ~~대량 요청으로 하루 무료 요청 10만 건이 바닥나는 것을 막는 사실상 유일한 방법이다.~~ → **고침** (2026-12-23): 이 규칙으로는 하루 10만 건 한도를 지키지 못한다. 무료 플랜의 규칙은 1개이고, IP별로 10초 동안 세어 10초 동안만 막는다(Cloudflare 문서 [Rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/)의 Availability 표, 2026-12-23 확인). 문턱 바로 아래로 보내는 IP 하나만으로도 하루 10만 건을 넘길 수 있다(예: 10초에 12건이면 하루 103,680건). 한 IP가 짧게 몰아 보내는 것을 늦추는 데는 쓸 수 있다. 한도를 넘으면 UTC 00:00(한국 시간 오전 9시)까지 Worker 요청(`/api/*`)이 오류 1027로 실패하고, 한도가 계정 단위라 같은 계정의 다른 Worker도 함께 멈춘다([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). 무료 모델만 쓰는 지금은 그때도 과금되지 않는다.
+- [ ] 도메인이 생기면 무료 WAF 요청 제한 규칙 1개를 `/api/*`에 건다. ~~대량 요청으로 하루 무료 요청 10만 건이 바닥나는 것을 막는 사실상 유일한 방법이다.~~ → **고침** (2026-12-23): 이 규칙으로는 하루 10만 건 한도를 지키지 못한다. 무료 플랜의 규칙은 1개이고, IP별로 10초 동안 세어 10초 동안만 막는다(Cloudflare 문서 [Rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/)의 Availability 표, 2026-12-23 확인). 한 IP가 짧게 몰아 보내는 것을 늦추는 데는 쓸 수 있다. 한도를 넘으면 UTC 00:00(한국 시간 오전 9시)까지 Worker 요청(`/api/*`)이 오류 1027로 실패하고, 한도가 계정 단위라 같은 계정의 다른 Worker도 함께 멈춘다([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). 무료 모델만 쓰는 지금은 그때도 과금되지 않는다.
 
 ### 모니터링
 - [x] 하루 모델 호출 수를 로그로 남긴다. Cron이 매시 `usage` 줄 하나에 어제와 오늘의 무료(`free`)·유료(`paid`) 호출 수를 남긴다(이미 구현돼 있었다, 2026-10-19 확인).
@@ -219,7 +219,7 @@
 
 ## 1단계 완료 기준 (기록)
 
-2026-10-19에 끝낸 1단계의 완료 기준과 확인 결과다. 2026-12-23에 README에서 그대로 옮겼다. 숫자는 그때 잰 값이고, 지금 프롬프트(v6)의 하루 처리량은 [MODELS.md](MODELS.md#실측-workers-ai-무료-쿼터로-하루-몇-건인가)에 있다.
+2026-10-19에 끝낸 1단계의 완료 기준과 확인 결과다. 2026-12-23에 README에서 그대로 옮겼다. 숫자는 그때 잰 값이고, 지금 프롬프트(v6)의 하루 처리량은 [MODELS.md](MODELS.md#실측-workers-ai-무료-쿼터로-하루-몇-건인가)에 있다. 표에서 "지금 표"는 그때 README에 있던 샘플 표로, 지금은 [EVALUATION.md](EVALUATION.md#지금-프롬프트v6로-돌린-표-43문장)에 있다.
 
 | 기준 | 상태 |
 | --- | --- |

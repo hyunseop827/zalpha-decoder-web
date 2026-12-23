@@ -312,7 +312,8 @@ function scrollBehavior(): ScrollBehavior {
 // Anthropic first and Workers AI as the backup: two Claude calls that each time out at 25 s
 // (providers/anthropic.ts), two Workers AI calls (about 9.5 s at most so far, no limit of their
 // own), D1, and the Turnstile check (5 s limit in worker/turnstile.ts). With Workers AI alone
-// (2026-12-22) only its two calls remain. Recompute this if any of those change.
+// (2026-12-22) the two Claude calls drop out; the two Workers AI calls, D1 and the Turnstile check
+// remain. Recompute this if any of those change.
 const DECODE_TIMEOUT_MS = 90_000;
 
 /**
