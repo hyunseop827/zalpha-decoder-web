@@ -18,11 +18,14 @@ export const ERRORS = {
   invalid_input: "글자를 넣어 1~200자로 입력해 주세요. 문장부호만으로는 디코드할 수 없어요.",
   forbidden_origin: "이 주소에서는 지금 디코드할 수 없어요. 사이트 설정 문제라 다시 시도해도 같아요.",
   turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
-  // Per-person limit and the Claude cap reset at Korean midnight; the Workers AI cap and quota at 00:00 UTC (09:00 KST).
+  // The per-person limit resets at Korean midnight; the Workers AI cap and quota at 00:00 UTC (09:00 KST).
   daily_limit:
     "오늘 새로 디코드할 수 있는 횟수를 다 썼어요. 한국 시간 자정에 다시 열려요. 이미 디코드된 표현은 계속 볼 수 있어요.",
+  // Workers AI is the only model since 2026-12-22, so the only cap a visitor can hit is its cap and
+  // 09:00 is the only reset. The Claude cap resets at Korean midnight: when Anthropic is a primary
+  // or backup model again, this text needs both times again (it was "자정이나 오전 9시에").
   daily_cap_reached:
-    "오늘 새 번역 한도가 다 찼어요. 이미 번역된 표현은 계속 볼 수 있어요. 한국 시간 자정이나 오전 9시에 다시 열려요.",
+    "오늘 새 번역 한도가 다 찼어요. 이미 번역된 표현은 계속 볼 수 있어요. 한국 시간 오전 9시에 다시 열려요.",
   new_decodes_paused: "지금은 새 번역을 잠시 멈췄어요. 이미 번역된 표현은 계속 볼 수 있어요.",
   quota_exhausted: "오늘 무료 처리량을 모두 썼어요. 한국 시간 오전 9시에 다시 열려요.",
   model_busy: "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.",
