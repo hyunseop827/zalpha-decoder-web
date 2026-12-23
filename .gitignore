@@ -11,4 +11,4 @@ dist/
 worker-configuration.d.ts
 samples/
 .astro/
-.claude/worktrees/
+.claude/
