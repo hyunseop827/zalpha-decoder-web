@@ -155,7 +155,7 @@ npm run uncache:local -- '문장'               # npm run dev의 로컬 KV
 2. `npm run check`: Worker 타입 검사 → Worker 테스트 → 사이트 키 확인 → `astro check` + 사이트 빌드 → 화면 스크립트 검사
 3. 2번이 통과할 때만 아직 적용하지 않은 D1 마이그레이션을 원격에 적용하고(`npx wrangler d1 migrations apply zalpha-decoder --remote`), 그것도 성공하면 `npx wrangler deploy`
 
-검사나 마이그레이션 적용이 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다.
+검사나 마이그레이션 적용이 실패하면 배포 단계가 실행되지 않아서, 사이트에는 마지막으로 성공한 버전이 그대로 남는다. 실패 로그는 대시보드의 Worker → Deployments(빌드 기록)에서 본다. 테스트로 잡지 못하는 문제(비밀값 누락, 응답 품질 등)가 배포되면, 대시보드에서 이전 버전으로 되돌리거나 `npx wrangler rollback`을 실행한다. 되돌리기 전에 아래 [되돌리기와 복구](#되돌리기와-복구)를 읽는다. 무료 전용 설정보다 앞선 버전은 Claude를 부른다.
 
 push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run check`
 
@@ -171,6 +171,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 ### 되돌리기와 복구
 
 - **코드 되돌리기**: 대시보드 → Workers → `zalpha-decoder-web` → Deployments에서 이전 버전을 고르거나 `npx wrangler rollback`. 그다음 문제 커밋을 `git revert <커밋>`으로 되돌려 push한다. 이걸 안 하면 다음 push 때 문제 코드가 다시 배포된다.
+- **되돌리면 그 버전의 설정도 함께 돌아온다.** Worker 버전에는 코드와 함께 그때의 변수(`MODEL_PROVIDER`, `MODEL_FALLBACK`, `PAID_DAILY_LIMIT` 등)가 들어 있다. 무료 전용 설정(커밋 `87d47bc`)을 처음 배포한 버전보다 앞선 버전은 2026-10-19의 `e901a25`부터 모두 Claude를 주 모델이나 보조 모델로 부르고, 바로 앞 버전(`43c5fce`)은 Claude가 주 모델에 상한이 하루 3,000회다. 그 버전으로 되돌리면 `ANTHROPIC_API_KEY`가 살아 있는 동안 새 문장마다 과금되고(하루 최대 약 $1.2~3), 키를 폐기한 뒤라면 새 문장이 모두 `model_unavailable`로 실패한다. `npx wrangler rollback`은 버전을 지정하지 않으면 바로 앞 배포의 버전을 고르므로, 무료 전용 설정을 배포한 직후에는 그 유료 버전이 대상이다. 그래서 무료 전용 배포보다 앞선 버전으로는 되돌리지 않고, 문제 커밋을 `git revert`해서 push한다. 어쩔 수 없이 되돌렸다면 바로 대시보드(Worker → Settings → Variables and Secrets)에서 세 값을 `workers-ai`, 빈 값, `0`으로 바꾸고, 새 문장의 `decode` 줄에 `provider: "workers-ai"`가 찍히는지 확인한다([배포 뒤 확인](#배포-뒤-확인)).
 - 마이그레이션은 코드를 되돌려도 되돌아가지 않는다. 그래서 마이그레이션은 추가만 하고, 이전 코드가 새 테이블 구조에서도 돌게 만든다(`0006`의 트리거가 이전 버전의 집계를 옮겨 적는 것도 그래서다).
 - **DB 되돌리기(D1 Time Travel)**: 잘못된 SQL이나 명령으로 데이터가 망가졌을 때 DB 전체를 특정 시각으로 되돌린다. 무료 플랜은 최근 7일까지다. 되돌린 시각 뒤의 기록(집계, 내린 표현, 일일 제한)은 모두 사라진다.
 

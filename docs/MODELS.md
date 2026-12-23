@@ -9,7 +9,7 @@
 ## 지금 설정: 무료 모델만 (2026-12-22부터)
 
 - 새 문장은 Cloudflare Workers AI의 `@cf/google/gemma-4-26b-a4b-it`(`WORKERS_AI_MODEL`)가 번역한다. 보조 모델은 없다. `wrangler.jsonc`의 값은 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`(빈 값), `PAID_DAILY_LIMIT=0`이다.
-- Anthropic API는 부르지 않는다. 세 값이 저마다 막는다. `MODEL_PROVIDER`가 `workers-ai`라 주 모델이 Workers AI이고, `MODEL_FALLBACK`이 비어 보조가 없고(주 모델이 답하지 못한 `decode` 줄에 `paid: "off"`), `PAID_DAILY_LIMIT`가 `0`이라 유료 호출 자리를 잡을 수 없다. `ANTHROPIC_API_KEY` 시크릿이 남아 있어도 읽지 않는다. 매시 Cron과 `/api/popular`는 모델을 부르지 않는다.
+- Anthropic API는 부르지 않는다. 세 값이 저마다 막는다. `MODEL_PROVIDER`가 `workers-ai`라 주 모델이 Workers AI이고, `MODEL_FALLBACK`이 비어 보조가 없고(주 모델이 답하지 못한 `decode` 줄에 `paid: "off"`), `PAID_DAILY_LIMIT`가 `0`이라 유료 호출 자리를 잡을 수 없다. `ANTHROPIC_API_KEY` 시크릿이 남아 있어도 읽지 않는다. 매시 Cron과 `/api/popular`는 모델을 부르지 않는다. 이 잠금은 이 설정이 든 버전에만 걸린다. 그보다 앞선 버전으로 되돌리면 그 버전의 값으로 돈다([되돌리기와 복구](OPERATIONS.md#되돌리기와-복구)).
 - 하루 상한: Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜, 재시도 포함)로 묶인다. 부르기 전에 자리를 먼저 잡고, 첫 시도가 실패하면 자리가 남아 있을 때만 한 번 더 부른다. 상한과 무료 할당(하루 10,000 neurons)은 둘 다 UTC 00:00, 한국 시간 오전 9시에 풀린다. 프롬프트 v6에서는 호출 약 345~370회면 할당이 끝나므로, 상한 400보다 할당이 먼저 바닥날 수 있다([실측](#실측-workers-ai-무료-쿼터로-하루-몇-건인가)).
 - 새 문장에 답하지 못할 때 방문자가 받는 응답:
 
