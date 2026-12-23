@@ -90,7 +90,7 @@
 - [x] 하루 모델 호출 수를 로그로 남긴다. Cron이 매시 `usage` 줄 하나에 어제와 오늘의 무료(`free`)·유료(`paid`) 호출 수를 남긴다(이미 구현돼 있었다, 2026-10-19 확인).
 - [x] 하루 상한의 80% 이상이면 경고 로그(`usage_warning`, 한국어 `msg`)를 남긴다(2026-10-19). 무료·유료 상한 각각, 매시.
 - [ ] 무료 외부 업타임 체크로 `/api/popular`의 `generated_at`이 2시간 넘게 멈추면 알림을 받는다.
-- [ ] 대시보드 Workers Logs의 요청 기록에 IP나 위치가 남는지 확인한다. 남는다면 invocation logs를 끈다.
+- [x] 대시보드 Workers Logs의 요청 기록에 IP나 위치가 남는지 확인한다. 남는다면 invocation logs를 끈다. → **문서로 확인했다. 끄지 않고 설명을 고쳤다** (2026-12-23). Cloudflare 문서에 따르면 `observability`를 켠 Worker는 요청마다 기록(invocation log)을 남기고, 거기에 요청 헤더(`cf-connecting-ip`의 방문자 IP 포함)와 접속 위치 정보가 들어가며 최대 7일 보관된다. 대시보드에서 실제 기록을 열어 본 것은 아니다. "IP는 원문을 저장하지 않는다"는 앱의 저장(KV·D1)에만 맞는 말이라, [개인정보와 남용 방지](ARCHITECTURE.md#개인정보와-남용-방지)와 README에 이 기록을 따로 적었다. [로그](OPERATIONS.md#로그)의 보관 기간도 3일에서 7일로 고쳤다. 로그 설정은 이번에 그대로 둔다(소유자 결정). 켜 두면 요청을 몰아 보내는 IP를 볼 수 있다. 나중에 끄려면 `wrangler.jsonc`의 `observability`에 `"logs": { "enabled": true, "invocation_logs": false }`를 넣는다.
 
 ### 배포와 운영
 - [ ] `expression_daily` 테이블을 지운다. `0006`부터 새 코드는 쓰지 않는다(월별 횟수는 `expression_monthly`, 이전 버전이 쓴 것은 트리거가 옮긴다). [OPERATIONS.md](OPERATIONS.md) "Workers Builds 연결"의 "추가 먼저, 삭제는 나중" 규칙대로 push 두 번으로 나눈다. ① `cleanupExpired`의 `expression_daily` 단계와 그 테스트를 뺐다(2026-10-19, 이 push). ② 이 push가 배포된 뒤의 push에서 `DROP TABLE expression_daily` 마이그레이션을 넣는다(트리거도 함께 지워진다). 이전 버전으로 되돌릴 일이 없다고 판단한 뒤에 한다.

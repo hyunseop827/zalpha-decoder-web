@@ -229,13 +229,14 @@ Cron (매시 정각)     기한이 지난 행 삭제 → Workers AI·Claude 호�
 
 ## 개인정보와 남용 방지
 
-- IP는 원문을 저장하지 않는다. 한 사람은 IPv4 주소, 또는 IPv6 주소의 앞 64비트(`/64`)로 본다. 이 값은 HMAC 안에만 들어간다.
+- 앱은 IP 원문을 저장하지 않는다. KV와 D1에 남는 것은 날마다 바뀌는 HMAC뿐이다. 한 사람은 IPv4 주소, 또는 IPv6 주소의 앞 64비트(`/64`)로 본다. 이 값은 HMAC 안에만 들어간다.
   - 일일 제한: `HMAC(IP_HASH_SECRET, 한국 날짜|사람)` (`rate_limits`)
   - 표현 중복 확인: `HMAC(IP_HASH_SECRET, 한국 날짜|사람|표현 키)` (`expression_seen`). IP에서 나온 값을 일일 제한 밖에서도 쓰는 것은 스펙과 다른 점이고, 의도한 것이다([인기 목록](#인기-목록-표현-단위-집계)).
 - 두 해시 모두 날짜가 들어가서 날마다 바뀌므로 다른 날짜끼리 이어 볼 수 없다. 그날(한국 날짜)이 끝난 뒤 첫 Cron에 행을 지우므로 길어야 약 25시간 남는다. Cron은 삭제를 인기 목록 갱신보다 먼저 하고 표마다 따로 실행해서, 다른 단계가 실패해도 지난 날짜의 행이 남지 않게 한다.
+- Cloudflare가 이 Worker에 남기는 요청 기록은 앱의 저장과 따로 있고, 거기에는 IP가 남는다. `wrangler.jsonc`의 `observability`가 켜져 있어서 Worker가 실행될 때마다(`/api/*` 요청과 매시 Cron) Workers Logs에 기록(invocation log)이 하나씩 생긴다. Cloudflare 문서에 따르면 요청의 기록에는 요청 헤더(방문자 IP가 든 `cf-connecting-ip` 포함), 접속 위치 같은 `cf` 정보, 경로, 응답 상태가 들어가고, 요청 본문(입력 문장)과 응답 본문은 들어가지 않는다. 보관 기간은 최대 7일이고 무료 플랜도 같다([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), [Observability 요금](https://developers.cloudflare.com/observability/pricing/), 2026-12-23 확인). 대시보드에서 실제 기록을 열어 본 것은 아니다. 정적 파일 요청은 Worker를 실행하지 않아서 이 기록이 생기지 않는다. 이 기록을 끄는 설정은 `observability`의 `"logs": { "enabled": true, "invocation_logs": false }`다. 끈 뒤에 Worker가 직접 찍는 줄에 요청 정보가 붙어 남는지는 확인하지 않았다. 지금은 켜 둔다([로그](OPERATIONS.md#로그)).
 - D1에는 입력 문장을 저장하지 않는다(예전 문장 단위 집계 테이블 `term_counts`·`daily_counts`는 `0004`에서 지웠다). 인기 집계에는 모델이 뽑은 표현만 남는다. 번역 결과는 KV에 30일 캐시되고, 그 키는 입력의 해시다.
 - 새 문장(캐시 미스)은 번역하려고 모델에 보낸다. 2026-12-22부터는 Cloudflare Workers AI로만 보낸다(`MODEL_PROVIDER=workers-ai`, 보조 모델 없음). Anthropic API(Claude)로는 보내지 않는다. 캐시 적중은 어느 모델에도 보내지 않는다. 연락처처럼 보이는 입력도 모델에는 보낸다. 캐시와 집계에만 남기지 않는다. 2026-10-22부터 2026-12-22까지는 새 문장을 Anthropic API로 보냈고, Claude가 한도에 닿았을 때는 Workers AI로도 보냈다([모델 순서와 상한](MODELS.md#모델-순서와-상한-anthropic-먼저-무료-모델-보조)).
-- 로그에는 입력 문장을 남기지 않는다. 입력은 키 해시로만 식별한다.
+- Worker가 직접 찍는 로그 줄에는 입력 문장도 IP도 남기지 않는다. 입력은 키 해시로만 식별한다.
 - 일일 제한(기본 30회)은 모델을 부르는 캐시 미스에만 걸린다. 캐시 적중은 제한 없이 볼 수 있다. 모델 상한은 모든 사람의 호출을 모델별로 합해서 센다. 지금 쓰이는 것은 Workers AI의 `GLOBAL_DAILY_LIMIT` 400회뿐이다(Claude의 `PAID_DAILY_LIMIT`는 `0`). 새 디코드가 답 없이 끝나면 그 사람의 제한 횟수 1회를 돌려준다(상한, 할당 소진, 크레딧 소진, 장애, 속도 제한, 키 없음·키 오류). 다만 어느 시도에서든 모델이 이 입력에 쓸 수 없는 답(형식 오류, 거절, 잘림)을 한 번이라도 냈으면 돌려주지 않는다. 그 답에 이미 모델 호출 한 번을 썼기 때문이다(Workers AI는 무료 할당을 쓰고, Claude라면 과금된다). 그래서 `decode_failed`와 `refused`는 늘 돌려주지 않고, 다른 오류도 앞에 그런 답이 있었으면 돌려주지 않는다.
 - `DAILY_LIMIT`나 주 모델의 상한을 `0`으로 두면 새 디코드를 모두 멈춘다(`new_decodes_paused`). 지금은 Workers AI가 주 모델이라 `GLOBAL_DAILY_LIMIT`가 그 상한이다. `PAID_DAILY_LIMIT`는 지금 `0`이지만 주 모델의 상한이 아니라서 아무것도 멈추지 않는다. Claude를 부르지 못하게 하는 잠금일 뿐이다. Claude가 주 모델일 때는 `PAID_DAILY_LIMIT`가 그 상한이고, 비우거나 숫자가 아닌 값을 넣어도 `0`으로 읽어서 멈춘다([모델 순서와 상한](MODELS.md#모델-순서와-상한-anthropic-먼저-무료-모델-보조)). 캐시 적중과 인기 목록은 계속 나간다. 대시보드(Worker → Settings → Variables and Secrets)에서 바꾸면 바로 적용되지만, 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로 계속 그렇게 두려면 `wrangler.jsonc`도 고친다.
 - 집계는 Turnstile을 통과한 요청만 하고 한 사람이 한 표현을 하루 1번만 올리므로, 스크립트나 반복 입력으로 목록을 밀어 올리기 어렵다. `caution`이 붙은 문장과 연락처처럼 보이는 문장은 집계하지 않는다.

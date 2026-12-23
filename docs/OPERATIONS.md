@@ -108,7 +108,8 @@ npm run uncache:local -- '문장'               # npm run dev의 로컬 KV
 
 ## 로그
 
-- 어디서 보나: Cloudflare 대시보드 → Workers → `zalpha-decoder-web` → Observability(Logs) 탭. 무료 플랜은 최근 3일치를 보관한다. 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
+- 어디서 보나: Cloudflare 대시보드 → Workers → `zalpha-decoder-web` → Observability(Logs) 탭. 최근 7일치를 보관한다. 무료 플랜도 7일이다(Cloudflare 문서 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)의 Limits 표와 [Observability 요금](https://developers.cloudflare.com/observability/pricing/). 2026-12-23에 확인해 "3일"에서 고쳤다). 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
+- 이 탭에는 Worker가 찍는 줄 말고 Cloudflare가 Worker 실행마다 남기는 기록(invocation log)도 있다. `observability`를 켜면 기본으로 남는다. 요청의 기록에는 요청 헤더(방문자 IP가 든 `cf-connecting-ip` 포함), 접속 위치 같은 `cf` 정보, 경로, 응답 상태가 들어가고, 요청 본문과 응답 본문은 들어가지 않는다. 한 IP가 API에 요청을 몰아 보낼 때 누구인지 볼 수 있는 곳이 이 기록이다. Worker가 직접 찍는 줄에는 IP도 입력 문장도 없다. 끄는 방법과 개인정보 쪽 설명은 [개인정보와 남용 방지](ARCHITECTURE.md#개인정보와-남용-방지)에 있다.
 - 형식: 이벤트마다 JSON 한 줄이다. 이벤트 이름과 항목 이름은 영어로 둔다(대시보드에서 이 이름으로 검색한다). 주요 이벤트: `decode`, `model_call`, `count`, `usage`, `cleanup`, `popular_rebuilt`.
 - 2026-12-22부터 모델은 Workers AI 하나다([지금 설정](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)). 모델 쪽 문제에 한국어 `msg`가 붙는 줄은 둘뿐이다. 무료 할당이 바닥난 `model_call`(`error: "quota"`, "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.")과, 오늘 호출이 상한의 80%를 넘은 정각의 `usage_warning`(`kind: "free"`)이다. Workers AI가 장애이거나 속도 제한에 걸려 새 문장이 실패할 때는 `msg` 줄이 찍히지 않는다. 그때는 `model_call` 줄의 `error`(`unavailable`, `rate_limited`)와 `decode` 줄의 `failed`로 찾는다. 하루 상한이 차서 부르지 않은 요청은 `decode` 줄에 `rejected: "daily_cap"`으로 남는다. `fallback_warning`은 찍히지 않는다.
 - 아래에서 Claude, `fallback_warning`, "지금 설정(`limits`)"을 말하는 항목은 2026-10-22에 Claude를 주 모델로 두고 쓴 것이다. `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
