@@ -24,20 +24,12 @@ export async function refundDailyLimit(db: D1Database, day: string, ipHash: stri
 }
 
 /**
- * Takes one model call from the global daily cap (`day` is the UTC day). The row only moves
- * while it is below `cap`, so concurrent requests can't overshoot and `n` is the real number
- * of calls made. False = cap reached; don't call the model.
+ * Takes one model call from a provider's daily cap: ai_daily for Workers AI (`day` is the UTC day),
+ * paid_daily for Anthropic (the KST day). The row only moves while it is below `cap`, so concurrent
+ * requests can't overshoot and `n` is the real number of calls made. False = cap reached; don't
+ * call the model.
  */
-export async function reserveModelCall(db: D1Database, day: string, cap: number): Promise<boolean> {
-  return reserveCall(db, "ai_daily", day, cap);
-}
-
-/** Same as reserveModelCall for the paid overflow model: PAID_DAILY_LIMIT, `day` is the KST day. */
-export async function reservePaidCall(db: D1Database, day: string, cap: number): Promise<boolean> {
-  return reserveCall(db, "paid_daily", day, cap);
-}
-
-async function reserveCall(db: D1Database, table: "ai_daily" | "paid_daily", day: string, cap: number): Promise<boolean> {
+export async function reserveCall(db: D1Database, table: "ai_daily" | "paid_daily", day: string, cap: number): Promise<boolean> {
   if (cap < 1) return false;
   const row = await db
     .prepare(

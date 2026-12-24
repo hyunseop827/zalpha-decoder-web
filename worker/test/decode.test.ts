@@ -1,8 +1,9 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type DecodeDeps, handleDecode, parseLimit } from "../handle-decode";
+import { type DecodeDeps, handleDecode } from "../handle-decode";
 import { inputKeys } from "../keys";
-import { type ModelAdapter, ProviderError } from "../providers";
+import { parseLimit } from "../limits";
+import { type ModelAdapter, ProviderError, primaryProvider } from "../providers";
 import { POPULAR_KEY, cleanupExpired, handlePopular, logUsage, rebuildPopular, runCron } from "../popular";
 import { normalizeInput } from "../text";
 import { verifyTurnstile } from "../turnstile";
@@ -11,13 +12,13 @@ import { FakeAdapter, code, koOutput, koOutputWithTerms, logged } from "./fixtur
 const NOW = new Date("2026-10-18T03:00:00Z"); // KST 2026-10-18 12:00
 const IP = "203.0.113.7";
 
-/** Fake models only. Without `paid`, creating the paid overflow model fails the test. */
-function deps(adapter: FakeAdapter, human = true, at = NOW, paid?: FakeAdapter): DecodeDeps {
+/** Fake models only: `primary` stands in for MODEL_PROVIDER. Without `backup`, creating the backup model fails the test. */
+function deps(primary: ModelAdapter, human = true, at = NOW, backup?: ModelAdapter): DecodeDeps {
   return {
-    createAdapter: () => adapter,
-    createFallbackAdapter: () => {
-      if (!paid) throw new Error("unexpected paid overflow");
-      return paid;
+    createAdapter: (vars, provider) => {
+      if (provider === primaryProvider(vars)) return primary;
+      if (!backup) throw new Error("unexpected backup model");
+      return backup;
     },
     verifyTurnstile: async () => ({ ok: human, reason: human ? "ok" : "missing" }),
     now: () => at,
@@ -542,6 +543,21 @@ describe("paid overflow", () => {
     expect(await rows("paid_daily")).toEqual([]);
   });
 
+  // The order in docs/MODELS.md: off, not_limit, no_key, limit_0, daily_cap.
+  it.each([
+    ["off", { MODEL_FALLBACK: "", MODEL_FALLBACK_ON: "limits", ANTHROPIC_API_KEY: "", PAID_DAILY_LIMIT: "0" }],
+    ["not_limit", { MODEL_FALLBACK_ON: "limits", ANTHROPIC_API_KEY: "", PAID_DAILY_LIMIT: "0" }],
+    ["no_key", { ANTHROPIC_API_KEY: "", PAID_DAILY_LIMIT: "0" }],
+  ] as const)("logs %s first when more than one reason keeps the paid model away", async (why, off) => {
+    const free = new FakeAdapter([new ProviderError("upstream 500", "unavailable")]);
+    const { events } = await logged(() =>
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(free), {}, { ...PAID, ...off } as Partial<Env>),
+    );
+    expect(events.filter((e) => e.event === "decode")).toEqual([
+      expect.objectContaining({ failed: "unavailable", paid: why }),
+    ]);
+  });
+
   it("returns daily_cap_reached once the paid cap is full too, with retry-after at the first reset", async () => {
     await fillFreeCap();
     await fill("paid_daily", "2026-10-18", 5);
@@ -663,6 +679,15 @@ describe("paid overflow", () => {
     expect(await cachedEntry("it's giving")).toBeNull();
   });
 
+  it("answers refused when the paid model declines this input twice", async () => {
+    await fillFreeCap();
+    const paid = haiku([new ProviderError("refusal", "bad_reply", { refusal: true, feedback: "context" })]);
+    const res = await decode({ text: "it's giving", turnstileToken: "t" }, deps(unused(), true, NOW, paid), {}, PAID);
+    expect(res.status).toBe(422);
+    expect(await code(res)).toBe("refused");
+    expect(paid.calls).toBe(2);
+  });
+
   it("counts paid calls per Korean day", async () => {
     await fillFreeCap(); // UTC 2026-10-18 stays full until 09:00 KST on 10-19
     const vars = { ...PAID, PAID_DAILY_LIMIT: "1" } as Partial<Env>;
@@ -697,7 +722,7 @@ const claude = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fa
 /** A `send` that decodes a new sentence under `settings` and catches the log lines. */
 const sender =
   (settings: Partial<Env>) =>
-  (text: string, primary: FakeAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
+  (text: string, primary: ModelAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
     logged(() => decode({ text, turnstileToken: "t" }, deps(primary, true, NOW, backup), {}, { ...settings, ...vars }));
 
 describe("Anthropic first, Workers AI as the backup", () => {
@@ -868,8 +893,7 @@ describe("Anthropic first, Workers AI as the backup", () => {
       },
     };
     const backup = new FakeAdapter([koOutput()]);
-    const d: DecodeDeps = { ...deps(unused(), true, NOW, backup), createAdapter: () => broken };
-    const { value: res, events } = await logged(() => decode({ text: "it's giving", turnstileToken: "t" }, d, {}, FIRST));
+    const { value: res, events } = await send("it's giving", broken, backup);
     expect(res.status).toBe(200);
     expect(backup.calls).toBe(1);
     expect(events.filter((e) => e.event === "decode_error")).toEqual([

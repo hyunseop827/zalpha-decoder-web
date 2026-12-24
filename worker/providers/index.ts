@@ -32,8 +32,8 @@ export function backupProvider(env: Env, primary: ProviderName): ProviderName | 
   return name !== primary && PROVIDERS.includes(name as ProviderName) ? (name as ProviderName) : undefined;
 }
 
-/** The adapter for `provider`. Anthropic needs ANTHROPIC_API_KEY; handleDecode checks first. */
-export function adapterFor(env: Env, provider: ProviderName): ModelAdapter {
+/** The adapter for `provider`. Anthropic needs ANTHROPIC_API_KEY; askModels checks first. */
+export function createAdapter(env: Env, provider: ProviderName): ModelAdapter {
   if (provider === "workers-ai") {
     return new WorkersAiAdapter(
       env.AI,
@@ -44,16 +44,4 @@ export function adapterFor(env: Env, provider: ProviderName): ModelAdapter {
   const key = anthropicKey(env);
   if (!key) throw new Error("Anthropic model requested but ANTHROPIC_API_KEY is not set");
   return new AnthropicAdapter(key, env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL);
-}
-
-/** The primary model (MODEL_PROVIDER). */
-export function createAdapter(env: Env): ModelAdapter {
-  return adapterFor(env, primaryProvider(env));
-}
-
-/** The backup model (MODEL_FALLBACK). handleDecode only asks for it once a backup slot is reserved. */
-export function createFallbackAdapter(env: Env): ModelAdapter {
-  const backup = backupProvider(env, primaryProvider(env));
-  if (!backup) throw new Error("MODEL_FALLBACK names no other provider");
-  return adapterFor(env, backup);
 }

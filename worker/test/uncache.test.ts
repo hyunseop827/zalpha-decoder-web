@@ -11,9 +11,6 @@ import { FakeAdapter, koOutput } from "./fixtures";
 async function decode(text: string, direction: Direction | undefined, model = new FakeAdapter([new Error("model down")])) {
   const deps: DecodeDeps = {
     createAdapter: () => model,
-    createFallbackAdapter: () => {
-      throw new Error("unexpected backup call");
-    },
     verifyTurnstile: async () => ({ ok: true, reason: "ok" }),
     now: () => new Date("2026-10-18T03:00:00Z"),
   };
