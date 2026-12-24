@@ -1,12 +1,12 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { type DecodeDeps, handleDecode, parseLimit } from "../handle-decode";
 import { inputKeys } from "../keys";
 import { type ModelAdapter, ProviderError } from "../providers";
 import { POPULAR_KEY, cleanupExpired, handlePopular, logUsage, rebuildPopular, runCron } from "../popular";
 import { normalizeInput } from "../text";
 import { verifyTurnstile } from "../turnstile";
-import { FakeAdapter, koOutput, koOutputWithTerms } from "./fixtures";
+import { FakeAdapter, code, koOutput, koOutputWithTerms, logged } from "./fixtures";
 
 const NOW = new Date("2026-10-18T03:00:00Z"); // KST 2026-10-18 12:00
 const IP = "203.0.113.7";
@@ -121,7 +121,7 @@ describe("POST /api/decode", () => {
     const adapter = new FakeAdapter([koOutput()]);
     const res = await decode({ text: "no cap" }, deps(adapter, false));
     expect(res.status).toBe(403);
-    expect(((await res.json()) as any).error.code).toBe("turnstile_failed");
+    expect(await code(res)).toBe("turnstile_failed");
     expect(adapter.calls).toBe(0);
   });
 
@@ -155,7 +155,7 @@ describe("POST /api/decode", () => {
     }
     const blocked = await decode({ text: "a four", turnstileToken: "t" }, deps(adapter));
     expect(blocked.status).toBe(429);
-    expect(((await blocked.json()) as any).error.code).toBe("daily_limit");
+    expect(await code(blocked)).toBe("daily_limit");
     expect(blocked.headers.get("retry-after")).toBe(String(12 * 3600)); // KST 12:00 → midnight
     // Another IP is unaffected, and cache hits never count against the limit.
     expect((await decode({ text: "a four", turnstileToken: "t" }, deps(adapter), { "cf-connecting-ip": "198.51.100.1" })).status).toBe(200);
@@ -196,7 +196,7 @@ describe("POST /api/decode", () => {
 
     const miss = await decode({ text: "something new", turnstileToken: "t" }, spy, {}, paused);
     expect(miss.status).toBe(503);
-    expect(((await miss.json()) as any).error.code).toBe("new_decodes_paused");
+    expect(await code(miss)).toBe("new_decodes_paused");
     expect(adapter.calls).toBe(0);
     expect(turnstileCalls).toBe(0);
 
@@ -210,7 +210,7 @@ describe("POST /api/decode", () => {
     const adapter = new FakeAdapter([koOutput()]);
     const res = await decode({ text: "no cap", turnstileToken: "t" }, deps(adapter), {}, { GLOBAL_DAILY_LIMIT: "0" });
     expect(res.status).toBe(503);
-    expect(((await res.json()) as any).error.code).toBe("new_decodes_paused");
+    expect(await code(res)).toBe("new_decodes_paused");
     expect(adapter.calls).toBe(0);
   });
 
@@ -224,7 +224,7 @@ describe("POST /api/decode", () => {
     expect((await run("g two", IP)).status).toBe(200);
     const capped = await run("g three", "198.51.100.1");
     expect(capped.status).toBe(503);
-    expect(((await capped.json()) as any).error.code).toBe("daily_cap_reached");
+    expect(await code(capped)).toBe("daily_cap_reached");
     expect(capped.headers.get("retry-after")).toBe(String(21 * 3600)); // 03:00 UTC → midnight UTC
     expect(adapter.calls).toBe(2);
     expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
@@ -247,7 +247,7 @@ describe("POST /api/decode", () => {
     const adapter = new FakeAdapter([bad, koOutput()]);
     const res = await decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { GLOBAL_DAILY_LIMIT: "1" });
     expect(res.status).toBe(503);
-    expect(((await res.json()) as any).error.code).toBe("daily_cap_reached");
+    expect(await code(res)).toBe("daily_cap_reached");
     expect(res.headers.get("retry-after")).toBe(String(21 * 3600));
     expect(adapter.calls).toBe(1);
     expect(await rows("ai_daily")).toEqual([{ day: "2026-10-18", n: 1 }]);
@@ -305,7 +305,7 @@ describe("POST /api/decode", () => {
     const adapter = new FakeAdapter([new ProviderError("4006: daily free allocation", "quota")]);
     const res = await decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter));
     expect(res.status).toBe(503);
-    expect(((await res.json()) as any).error.code).toBe("quota_exhausted");
+    expect(await code(res)).toBe("quota_exhausted");
     expect(adapter.calls).toBe(1);
   });
 
@@ -380,7 +380,7 @@ describe("POST /api/decode", () => {
     const adapter = new FakeAdapter([new Error("unexpected model call")]);
     const res = await decode(JSON.stringify({ text: "x", pad: "가".repeat(3000), turnstileToken: "t" }), deps(adapter));
     expect(res.status).toBe(413);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("payload_too_large");
+    expect(await code(res)).toBe("payload_too_large");
     expect(adapter.calls).toBe(0);
   });
 
@@ -395,7 +395,7 @@ describe("POST /api/decode", () => {
       handleDecode(req, { ...env, ALLOWED_ORIGINS: "https://example.com" }, ctx, deps(new FakeAdapter([]))),
     );
     expect(res.status).toBe(403);
-    expect(((await res.json()) as any).error.code).toBe("forbidden_origin");
+    expect(await code(res)).toBe("forbidden_origin");
     expect(events).toEqual([
       {
         event: "decode",
@@ -411,7 +411,6 @@ const unused = () => new FakeAdapter([new Error("unexpected model call")]);
 const fill = (table: "ai_daily" | "paid_daily", day: string, n: number) =>
   env.DB.prepare(`INSERT INTO ${table} (day, n) VALUES (?1, ?2)`).bind(day, n).run();
 const fillFreeCap = () => fill("ai_daily", "2026-10-18", 100); // GLOBAL_DAILY_LIMIT=100 in tests
-const code = async (res: Response) => ((await res.json()) as any).error?.code;
 const cachedEntry = async (text: string) =>
   env.CACHE.get<Record<string, unknown>>((await inputKeys("en-ko", normalizeInput(text))).cacheKey, "json");
 const personSlots = async () => (await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results;
@@ -428,16 +427,6 @@ function failingReservation(table: "ai_daily" | "paid_daily", message: string): 
       };
     },
   });
-}
-
-async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; events: Record<string, unknown>[] }> {
-  const spy = vi.spyOn(console, "log");
-  try {
-    const value = await fn();
-    return { value, events: spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>) };
-  } finally {
-    spy.mockRestore();
-  }
 }
 
 describe("paid overflow", () => {
@@ -569,7 +558,7 @@ describe("paid overflow", () => {
       expect.objectContaining({ rejected: "daily_cap", paid: "daily_cap" }),
     ]);
     // No model was called, so the person's slot is given back.
-    expect((await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results).toEqual([{ n: 0 }]);
+    expect(await personSlots()).toEqual([{ n: 0 }]);
     expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 5 }]);
 
     // 05:00 KST: today's paid cap is full, and the free cap reopens first (09:00 KST, in 4h).
@@ -632,7 +621,7 @@ describe("paid overflow", () => {
     expect(invalid.calls).toBe(2);
     expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: 2 }]);
     // The paid model replied to this input, so the person's slot is used.
-    expect((await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results).toEqual([{ n: 1 }]);
+    expect(await personSlots()).toEqual([{ n: 1 }]);
     expect(await cachedEntry("it's giving")).toBeNull();
   });
 
@@ -667,8 +656,7 @@ describe("paid overflow", () => {
     if (expected === "model_busy") expect(res.headers.get("retry-after")).toBeNull();
     expect(paid.calls).toBe(paidCalls); // the paid cap still had room for a retry
     expect(await rows("paid_daily")).toEqual([{ day: "2026-10-18", n: paidCalls }]);
-    const limits = (await env.DB.prepare("SELECT n FROM rate_limits").all<{ n: number }>()).results;
-    expect(limits).toEqual([{ n: refunded ? 0 : 1 }]);
+    expect(await personSlots()).toEqual([{ n: refunded ? 0 : 1 }]);
     expect(events.filter((e) => e.event === "decode")).toEqual([
       expect.objectContaining({ cache: "miss", fallback_failed: paidError.kind }),
     ]);
@@ -697,22 +685,27 @@ describe("paid overflow", () => {
 
 });
 
+// MODEL_PROVIDER=anthropic: Claude calls count against PAID_DAILY_LIMIT (paid_daily, KST day) and
+// the free model's against GLOBAL_DAILY_LIMIT (ai_daily, UTC day), whichever answers first.
+const FIRST = {
+  MODEL_PROVIDER: "anthropic",
+  MODEL_FALLBACK: "workers-ai",
+  ANTHROPIC_API_KEY: "test-key-not-real",
+  PAID_DAILY_LIMIT: "5",
+} as Partial<Env>;
+const claude = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fake-claude");
+/** A `send` that decodes a new sentence under `settings` and catches the log lines. */
+const sender =
+  (settings: Partial<Env>) =>
+  (text: string, primary: FakeAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
+    logged(() => decode({ text, turnstileToken: "t" }, deps(primary, true, NOW, backup), {}, { ...settings, ...vars }));
+
 describe("Anthropic first, Workers AI as the backup", () => {
-  // MODEL_PROVIDER=anthropic: Claude calls count against PAID_DAILY_LIMIT (paid_daily, KST day) and
-  // the free model's against GLOBAL_DAILY_LIMIT (ai_daily, UTC day), whichever answers first.
-  const FIRST = {
-    MODEL_PROVIDER: "anthropic",
-    MODEL_FALLBACK: "workers-ai",
-    ANTHROPIC_API_KEY: "test-key-not-real",
-    PAID_DAILY_LIMIT: "5",
-  } as Partial<Env>;
-  const claude = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fake-claude");
   // What the Anthropic adapter throws on a refusal: billed, and retried once with the site's context.
   const refusal = (usage?: { input_tokens: number; output_tokens: number }) =>
     new ProviderError("refusal", "bad_reply", { refusal: true, feedback: "context", usage });
   const NO_KEY = { ANTHROPIC_API_KEY: "" } as Partial<Env>;
-  const send = (text: string, primary: FakeAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
-    logged(() => decode({ text, turnstileToken: "t" }, deps(primary, true, NOW, backup), {}, { ...FIRST, ...vars }));
+  const send = sender(FIRST);
 
   it("answers with Claude, counts it per Korean day under the paid cap, and leaves the free cap alone", async () => {
     const primary = claude([koOutput()]);
@@ -979,16 +972,7 @@ describe("Anthropic first, Workers AI as the backup", () => {
 
 describe("Claude first, Workers AI only for limits (MODEL_FALLBACK_ON limits)", () => {
   // The production setting from 2026-10-22 to 2026-12-24: Gemma answered only when Claude ran out.
-  const LIMITS = {
-    MODEL_PROVIDER: "anthropic",
-    MODEL_FALLBACK: "workers-ai",
-    MODEL_FALLBACK_ON: "limits",
-    ANTHROPIC_API_KEY: "test-key-not-real",
-    PAID_DAILY_LIMIT: "5",
-  } as Partial<Env>;
-  const claude = (replies: unknown[]) => new FakeAdapter(replies, "anthropic", "fake-claude");
-  const send = (text: string, primary: FakeAdapter, backup: FakeAdapter, vars: Partial<Env> = {}) =>
-    logged(() => decode({ text, turnstileToken: "t" }, deps(primary, true, NOW, backup), {}, { ...LIMITS, ...vars }));
+  const send = sender({ ...FIRST, MODEL_FALLBACK_ON: "limits" });
 
   it.each([
     ["the Claude cap is full", [], "paid_cap", 0],
@@ -1156,26 +1140,21 @@ describe("expression counts", () => {
   });
 
   it("logs how many expressions were counted vs already seen, and why a hit wasn't counted", async () => {
-    const spy = vi.spyOn(console, "log");
-    try {
+    const { events } = await logged(async () => {
       await say("no cap fr fr", ["no cap", "fr"]);
       await say("no cap bro", ["no cap", "bro"]);
       await decode({ text: "no cap bro" }, deps(new FakeAdapter([]), false), { "cf-connecting-ip": "198.51.100.1" });
       await say("no cap 010-1234-5678", ["no cap"], "198.51.100.2");
-      const events = spy.mock.calls
-        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
-        .filter((e) => e.event === "count");
-      expect(events).toEqual([
-        expect.objectContaining({ cache: "miss", expressions: 2, counted: 2, already_seen: 0, turnstile: "ok" }),
-        expect.objectContaining({ cache: "miss", expressions: 2, counted: 1, already_seen: 1, turnstile: "ok" }),
-        expect.objectContaining({ cache: "hit", counted: 0, turnstile: "missing" }),
-        expect.objectContaining({ cache: "miss", expressions: 1, counted: 0, already_seen: 0, skipped: "contact_info" }),
-      ]);
-      expect(JSON.stringify(events)).not.toContain(IP);
-      expect(JSON.stringify(events)).not.toContain("no cap");
-    } finally {
-      spy.mockRestore();
-    }
+    });
+    const counts = events.filter((e) => e.event === "count");
+    expect(counts).toEqual([
+      expect.objectContaining({ cache: "miss", expressions: 2, counted: 2, already_seen: 0, turnstile: "ok" }),
+      expect.objectContaining({ cache: "miss", expressions: 2, counted: 1, already_seen: 1, turnstile: "ok" }),
+      expect.objectContaining({ cache: "hit", counted: 0, turnstile: "missing" }),
+      expect.objectContaining({ cache: "miss", expressions: 1, counted: 0, already_seen: 0, skipped: "contact_info" }),
+    ]);
+    expect(JSON.stringify(counts)).not.toContain(IP);
+    expect(JSON.stringify(counts)).not.toContain("no cap");
   });
 
   it("stores only the per-day seen hash, never the IP or the input sentence", async () => {
@@ -1283,23 +1262,19 @@ describe("popular cron", () => {
       env.DB.prepare("INSERT INTO ai_daily (day, n) VALUES ('2026-10-16', 7), ('2026-10-17', 398), ('2026-10-18', 12)"),
       env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-10-18', 3)"),
     ]);
-    const spy = vi.spyOn(console, "log");
-    try {
+    const broken = {
+      prepare: () => {
+        throw new Error("boom");
+      },
+    } as unknown as D1Database;
+    const { events } = await logged(async () => {
       await runCron(env, new Date("2026-10-18T16:00:00Z")); // UTC 10-18, already KST 10-19
-      const broken = {
-        prepare: () => {
-          throw new Error("boom");
-        },
-      } as unknown as D1Database;
       await logUsage({ ...env, DB: broken }, NOW);
-      const events = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
-      expect(events.filter((e) => String(e.event).startsWith("usage"))).toEqual([
-        { event: "usage", free: { "2026-10-17": 398, "2026-10-18": 12 }, paid: { "2026-10-18": 3, "2026-10-19": 0 } },
-        { event: "usage_error", message: "boom", msg: "모델 호출 수를 읽지 못했어요." },
-      ]);
-    } finally {
-      spy.mockRestore();
-    }
+    });
+    expect(events.filter((e) => String(e.event).startsWith("usage"))).toEqual([
+      { event: "usage", free: { "2026-10-17": 398, "2026-10-18": 12 }, paid: { "2026-10-18": 3, "2026-10-19": 0 } },
+      { event: "usage_error", message: "boom", msg: "모델 호출 수를 읽지 못했어요." },
+    ]);
   });
 
   it("warns once a cap is 80% used today, with a Korean line for the owner", async () => {
@@ -1308,15 +1283,8 @@ describe("popular cron", () => {
       env.DB.prepare("INSERT INTO paid_daily (day, n) VALUES ('2026-10-18', 3)"),
     ]);
     const warnings = async (vars: Partial<Env>) => {
-      const spy = vi.spyOn(console, "log");
-      try {
-        await logUsage({ ...env, ...vars }, NOW);
-        return spy.mock.calls
-          .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
-          .filter((e) => e.event === "usage_warning");
-      } finally {
-        spy.mockRestore();
-      }
+      const { events } = await logged(() => logUsage({ ...env, ...vars }, NOW));
+      return events.filter((e) => e.event === "usage_warning");
     };
     // GLOBAL_DAILY_LIMIT is 100 in the tests: 80 is 80%. Yesterday's 100 doesn't count.
     expect(await warnings({})).toEqual([

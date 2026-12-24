@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { DecodeFailedError, runDecode } from "../decode";
 import { ProviderError } from "../providers";
 import { AnthropicAdapter } from "../providers/anthropic";
-import { koOutput } from "./fixtures";
+import { koOutput, logged } from "./fixtures";
 
 /** Stands in for api.anthropic.com: replays canned HTTP replies and keeps each request body. */
 function fakeApi(replies: Response[]) {
@@ -172,34 +172,20 @@ describe("runDecode with the Anthropic adapter", () => {
 
   it("asks again once after a refusal, with the site's context, and logs the refusal's billed tokens", async () => {
     const { adapter, bodies } = fakeApi([message("", "refusal"), message(koOutput())]);
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    let run: Awaited<ReturnType<typeof runDecode>>;
-    let lines: Record<string, unknown>[];
-    try {
-      run = await runDecode(adapter, "it's giving", "en-ko");
-      lines = spy.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
-    } finally {
-      spy.mockRestore();
-    }
+    const { value: run, events } = await logged(() => runDecode(adapter, "it's giving", "en-ko"));
     expect(run.attempts).toBe(2);
     expect(run.usage).toHaveLength(2); // the refusal was billed too
     expect(bodies).toHaveLength(2);
     expect(bodies[0]!.messages[0].content).not.toContain("declined");
     expect(bodies[1]!.messages[0].content).toContain("Your previous reply was declined");
-    expect(lines[0]).toEqual(
+    expect(events[0]).toEqual(
       expect.objectContaining({ event: "model_call", attempt: 1, error: "bad_reply", message: "refusal", input_tokens: 1200 }),
     );
   });
 
   it("gives up after a second refusal and marks the failure as refused", async () => {
     const { adapter, bodies } = fakeApi([message("", "refusal"), message("", "refusal")]);
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    let err: unknown;
-    try {
-      err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
-    } finally {
-      spy.mockRestore();
-    }
+    const err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DecodeFailedError);
     const failed = err as DecodeFailedError;
     expect(failed.kind).toBe("bad_reply");
@@ -216,13 +202,7 @@ describe("runDecode with the Anthropic adapter", () => {
     const firstReply =
       first === "529" ? apiError(529, "overloaded_error", "busy") : first === "max_tokens" ? message("{", "max_tokens") : message(first);
     const { adapter, bodies } = fakeApi([firstReply, message("", "refusal")]);
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    let err: unknown;
-    try {
-      err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
-    } finally {
-      spy.mockRestore();
-    }
+    const err = await runDecode(adapter, "it's giving", "en-ko").catch((e: unknown) => e);
     const failed = err as DecodeFailedError;
     expect(failed.kind).toBe("bad_reply");
     expect(failed.refused).toBe(false);

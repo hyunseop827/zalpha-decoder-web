@@ -2,6 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { describe, expect, it, vi } from "vitest";
 import { isStorageLimitError } from "../http";
 import worker from "../index";
+import { code, logged } from "./fixtures";
 
 async function call(path: string, vars: Partial<Env>) {
   const ctx = createExecutionContext();
@@ -23,33 +24,28 @@ describe("free-plan storage limits", () => {
   it("answers 503 storage_limit with retry-after until 00:00 UTC, and logs a Korean line", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-19T21:00:00Z")); // 06:00 KST: 3 hours to the reset
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       const CACHE = {
         get: () => Promise.reject(new Error("KV get() limit exceeded for the day.")),
       } as unknown as KVNamespace;
-      const res = await call("/api/popular", { CACHE });
+      const { value: res, events } = await logged(() => call("/api/popular", { CACHE }));
       expect(res.status).toBe(503);
       expect(res.headers.get("retry-after")).toBe(String(3 * 3600));
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("storage_limit");
-      const line = JSON.parse(String(spy.mock.calls.at(-1)?.[0]));
-      expect(line).toEqual(expect.objectContaining({ event: "storage_limit", path: "/api/popular" }));
-      expect(line.msg).toContain("09:00");
+      expect(await code(res)).toBe("storage_limit");
+      expect(events.at(-1)).toMatchObject({
+        event: "storage_limit",
+        path: "/api/popular",
+        msg: expect.stringContaining("09:00"),
+      });
     } finally {
-      spy.mockRestore();
       vi.useRealTimers();
     }
   });
 
   it("still answers 500 internal for other errors", async () => {
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
-    try {
-      const CACHE = { get: () => Promise.reject(new Error("boom")) } as unknown as KVNamespace;
-      const res = await call("/api/popular", { CACHE });
-      expect(res.status).toBe(500);
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("internal");
-    } finally {
-      spy.mockRestore();
-    }
+    const CACHE = { get: () => Promise.reject(new Error("boom")) } as unknown as KVNamespace;
+    const res = await call("/api/popular", { CACHE });
+    expect(res.status).toBe(500);
+    expect(await code(res)).toBe("internal");
   });
 });
