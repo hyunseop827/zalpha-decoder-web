@@ -35,7 +35,7 @@ npm run samples -- --out samples/new-run1.json
 - 끝나면 stderr에 어느 모델이 몇 문장에 답했는지 찍힌다(예: `답한 모델: workers-ai/@cf/google/gemma-4-26b-a4b-it 43개`. Claude로 돌렸으면 `anthropic/claude-haiku-5-5 43개`. `DEBUG_META=1`일 때). Claude 호출이 있었으면 표 아래에 `Claude 호출 N회 예상 비용 약 $…` 줄도 찍힌다. 보조 모델이 답한 문장은 그 전에 실패한 Claude 시도(`meta.primary`)까지 더한다. 실패한 응답(`decode_failed`, `refused`, `model_busy` 등)은 사용량이 없어서 비용에 들어가지 않고, 그 개수를 따로 알려 준다. Claude가 두 번 거절한 문장은 표에 `오류 422 refused`로 남는다. `model_unavailable`은 실행을 멈추는 응답이라 이 개수에 들지 않는다.
 - 결과는 로컬 캐시에 `r:<PROMPT_VERSION>:` 키로 남는다. 프롬프트를 고쳤으면 `PROMPT_VERSION`을 올린다. 같은 프롬프트로 한 번 더 돌릴 때는 `npm run dev`를 끄고 로컬 캐시(`.wrangler/state/v3/kv`)를 지운다. stderr의 HIT/MISS로 확인한다. 로컬 상한은 로컬 D1의 `ai_daily`가 UTC 하루 동안 이어서 세므로 KV를 지워도 그대로다. 같은 UTC 날짜에 여러 번 돌릴 때는 그만큼 상한을 더 올려 띄운다(예: 두 번이면 `--var GLOBAL_DAILY_LIMIT:200`).
 - 같은 프롬프트로 두 번 돌려도 결과가 꽤 다르다(아래 v5는 완전 통과 28문장과 33문장). 프롬프트를 비교할 때는 버전마다 두 번 이상 돌리고 문장별로 본다.
-- 옵션은 `--` 뒤에 쓴다. 모르는 옵션이나 값이 빠진 옵션이면 아무것도 보내지 않고 멈춘다. `--compare` 파일과 저장할 파일이 같아도 멈춘다. `quota_exhausted` 같은 응답이 오면 그 자리에서 멈추고, 그 응답은 채점하지 않는다.
+- 옵션은 `--` 뒤에 쓴다. 모르는 옵션이나 값이 빠진 옵션이면 아무것도 보내지 않고 멈춘다. `--compare` 파일과 저장할 파일이 같아도 멈춘다. `--lang`, `--per-lang`, `--limit`으로 고른 문장이 하나도 없을 때도 멈춘다(`--lang jp`, `--limit 0`, 숫자가 아닌 값). `quota_exhausted` 같은 응답이 오면 그 자리에서 멈추고, 그 응답은 채점하지 않는다.
 - 응답 파일은 `samples/`에 저장되고 커밋하지 않는다.
 
 ## v5 기준선 (2026-10-19)
