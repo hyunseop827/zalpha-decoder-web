@@ -19,6 +19,9 @@
   --shadow: 0 2px 6px rgb(0 0 0 / 0.08);
   --skeleton: rgb(0 0 0 / 0.07);
   --focus: 0 0 0 3px rgb(255 69 0 / 0.45);
+  /* `display` for what only one theme shows (the logo, the icon on the theme button). */
+  --show-light: block;
+  --show-dark: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -36,6 +39,8 @@
     --caution-text: #ffd4a8;
     --shadow: 0 2px 6px rgb(0 0 0 / 0.3);
     --skeleton: rgb(255 255 255 / 0.08);
+    --show-light: none;
+    --show-dark: block;
   }
 }
 
@@ -53,6 +58,8 @@
   --caution-text: #ffd4a8;
   --shadow: 0 2px 6px rgb(0 0 0 / 0.3);
   --skeleton: rgb(255 255 255 / 0.08);
+  --show-light: none;
+  --show-dark: block;
 }
 
 *,
@@ -152,23 +159,14 @@ textarea {
   border-radius: 9px;
 }
 
-.logo-dark {
-  display: none;
+.logo-light,
+.icon-moon {
+  display: var(--show-light);
 }
 
-:root[data-theme="dark"] .logo-light {
-  display: none;
-}
-:root[data-theme="dark"] .logo-dark {
-  display: block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .logo-light {
-    display: none;
-  }
-  :root:not([data-theme="light"]) .logo-dark {
-    display: block;
-  }
+.logo-dark,
+.icon-sun {
+  display: var(--show-dark);
 }
 
 .icon-btn {
@@ -185,24 +183,6 @@ textarea {
 
 .icon-btn:hover {
   border-color: var(--brand);
-}
-
-.icon-sun {
-  display: none;
-}
-:root[data-theme="dark"] .icon-sun {
-  display: block;
-}
-:root[data-theme="dark"] .icon-moon {
-  display: none;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .icon-sun {
-    display: block;
-  }
-  :root:not([data-theme="light"]) .icon-moon {
-    display: none;
-  }
 }
 
 .page {
