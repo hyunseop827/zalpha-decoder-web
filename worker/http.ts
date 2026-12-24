@@ -74,26 +74,23 @@ export function isStorageLimitError(err: unknown): boolean {
   return /exceeded D1's free tier daily|limit exceeded for the day/i.test(message);
 }
 
+/** The entries of ALLOWED_ORIGINS, a comma-separated list. */
+const originList = (allowed: string | undefined) => (allowed ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
 /** Hostnames of the ALLOWED_ORIGINS list ("https://a.example, https://b.example" → ["a.example", "b.example"]). */
 export function allowedHostnames(allowed: string | undefined): string[] {
-  return (allowed ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .flatMap((origin) => {
-      try {
-        return origin ? [new URL(origin).hostname] : [];
-      } catch {
-        return [];
-      }
-    });
+  return originList(allowed).flatMap((origin) => {
+    try {
+      return [new URL(origin).hostname];
+    } catch {
+      return [];
+    }
+  });
 }
 
 /** Browsers always send Origin on POST; when ALLOWED_ORIGINS is set, reject other sites. */
 export function originAllowed(request: Request, allowed: string | undefined): boolean {
-  const list = (allowed ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const list = originList(allowed);
   const origin = request.headers.get("origin");
   return list.length === 0 || origin === null || list.includes(origin);
 }

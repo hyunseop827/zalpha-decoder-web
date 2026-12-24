@@ -83,6 +83,7 @@ export async function runDecode(
   let askedWithContext = false;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const fields = { ...logFields, provider: adapter.provider, model: adapter.model, attempt };
     if (attempt > 1 && options.beforeRetry) {
       let reserved: boolean;
       try {
@@ -93,12 +94,12 @@ export async function runDecode(
         // Any other D1 error isn't the model's fault. Say so, and end like a retry that hit an
         // outage: the earlier attempt's billed reply still counts.
         const message = String(err).slice(0, 300);
-        log("reserve_error", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, message });
+        log("reserve_error", { ...fields, message });
         lastError = new DecodeFailedError(`could not reserve a retry slot: ${message}`, "unavailable", replied, usage);
         break;
       }
       if (!reserved) {
-        log("model_call", { ...logFields, provider: adapter.provider, model: adapter.model, attempt, skipped: "daily_cap" });
+        log("model_call", { ...fields, skipped: "daily_cap" });
         lastError = new DecodeFailedError("global daily cap reached before the retry", "daily_cap", replied, usage);
         break;
       }
@@ -109,10 +110,7 @@ export async function runDecode(
       usage.push(reply.usage);
       const parsed = parseModelOutput(reply.output, text, direction);
       log("model_call", {
-        ...logFields,
-        provider: adapter.provider,
-        model: adapter.model,
-        attempt,
+        ...fields,
         ms: Date.now() - started,
         ok: parsed.ok,
         issues: parsed.ok ? undefined : parsed.issues,
@@ -130,10 +128,7 @@ export async function runDecode(
       // A refused or cut-off reply was billed: its tokens count like any other reply's.
       if (details.usage) usage.push(details.usage);
       log("model_call", {
-        ...logFields,
-        provider: adapter.provider,
-        model: adapter.model,
-        attempt,
+        ...fields,
         ms: Date.now() - started,
         ok: false,
         error: kind,

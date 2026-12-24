@@ -106,16 +106,16 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
  */
 export async function cleanupExpired(env: Env, now: Date): Promise<void> {
   const today = kstDay(now);
-  const steps: [table: string, sql: string, before: string | number][] = [
-    ["rate_limits", `DELETE FROM rate_limits WHERE day < ?1`, today],
-    ["expression_seen", `DELETE FROM expression_seen WHERE day < ?1`, today],
-    ["ai_daily", `DELETE FROM ai_daily WHERE day < ?1`, utcDay(daysBefore(now, AI_DAILY_RETENTION_DAYS))],
-    ["paid_daily", `DELETE FROM paid_daily WHERE day < ?1`, kstDay(daysBefore(now, PAID_DAILY_RETENTION_DAYS))],
+  const steps: [table: string, before: string][] = [
+    ["rate_limits", today],
+    ["expression_seen", today],
+    ["ai_daily", utcDay(daysBefore(now, AI_DAILY_RETENTION_DAYS))],
+    ["paid_daily", kstDay(daysBefore(now, PAID_DAILY_RETENTION_DAYS))],
   ];
   const deleted: Record<string, number | "failed"> = {};
-  for (const [table, sql, before] of steps) {
+  for (const [table, before] of steps) {
     try {
-      deleted[table] = (await env.DB.prepare(sql).bind(before).run()).meta.changes;
+      deleted[table] = (await env.DB.prepare(`DELETE FROM ${table} WHERE day < ?1`).bind(before).run()).meta.changes;
     } catch (err) {
       deleted[table] = "failed";
       log("cleanup_error", { table, message: err instanceof Error ? err.message : String(err) });
