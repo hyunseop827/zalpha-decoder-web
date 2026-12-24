@@ -6,8 +6,7 @@ import type { ModelUsage } from "./providers/types";
 import { type ModelOutput, parseModelOutput } from "./schema";
 import type { Direction } from "./text";
 
-// Bump it in worker/prompt-version.ts when prompts/decode.md, the output schema, or normalizeInput changes.
-export { PROMPT_VERSION } from "./prompt-version";
+// Bump PROMPT_VERSION (worker/prompt-version.ts) when prompts/decode.md, the output schema, or normalizeInput changes.
 
 const LANGUAGE_LINE: Record<Direction, string> = {
   "en-ko": "source: English → target: Korean. Write the renderings and every explanation in Korean (explanations end in ~다).",

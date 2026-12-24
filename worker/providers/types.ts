@@ -30,7 +30,7 @@ export interface ModelAdapter {
 
 /** What runDecode needs beyond the kind to decide on the retry. */
 export interface ProviderErrorDetails {
-  /** The same call would fail the same way right now (Claude's 429 or refusal), so runDecode doesn't make it. */
+  /** The same call would fail the same way right now (Claude's 429), so runDecode doesn't make it. */
   noRetry?: boolean;
   /** Seconds the provider asked us to wait (its retry-after), when it said. */
   retryAfter?: number;

@@ -3,7 +3,7 @@
 //   what Korean users see on their phones.
 // - UTC: the global model-call cap, because Workers AI's free allocation resets at 00:00 UTC.
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /** YYYY-MM-DD in UTC. */
@@ -25,13 +25,6 @@ export function kstMonth(date: Date): string {
 export function previousMonth(month: string): string {
   const [y, m] = month.split("-").map(Number) as [number, number];
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
-}
-
-/** A YYYY-MM month as YYYY-MM-DD bounds: first day, and the first day of the next month (exclusive). */
-export function monthDays(month: string): { first: string; next: string } {
-  const [y, m] = month.split("-").map(Number) as [number, number];
-  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
-  return { first: `${month}-01`, next: `${next}-01` };
 }
 
 /** `days` whole days before `date`, same time of day. */

@@ -4,12 +4,13 @@ import { type Direction, normalizeInput } from "./text.ts";
 
 const encoder = new TextEncoder();
 
-function hex(buffer: ArrayBuffer, bytes: number): string {
-  return [...new Uint8Array(buffer).slice(0, bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** The first 16 bytes, in hex. */
+function hex(buffer: ArrayBuffer): string {
+  return [...new Uint8Array(buffer).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function sha256Hex(text: string, bytes = 16): Promise<string> {
-  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)), bytes);
+async function sha256Hex(text: string): Promise<string> {
+  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
 }
 
 /**
@@ -35,7 +36,7 @@ async function hmacHex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
     "sign",
   ]);
-  return hex(await crypto.subtle.sign("HMAC", key, encoder.encode(message)), 16);
+  return hex(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
 }
 
 /**

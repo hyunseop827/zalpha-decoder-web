@@ -2,7 +2,7 @@ import { expressionKey, expressionSeenHash } from "./keys";
 import type { DecodeResult } from "./schema";
 import { looksLikeContactInfo } from "./text";
 
-/** Records one model call for this IP hash today (KST) and returns today's total including it. */
+/** Records one new decode for this IP hash today (KST) and returns today's total including it. */
 export async function consumeDailyLimit(db: D1Database, day: string, ipHash: string): Promise<number> {
   const row = await db
     .prepare(
@@ -15,7 +15,7 @@ export async function consumeDailyLimit(db: D1Database, day: string, ipHash: str
   return row?.n ?? 1;
 }
 
-/** Gives back a slot taken by consumeDailyLimit when the request never reached the model. */
+/** Gives back a slot taken by consumeDailyLimit when no model replied to the input (a full cap, an outage, a rejected key). */
 export async function refundDailyLimit(db: D1Database, day: string, ipHash: string): Promise<void> {
   await db
     .prepare(`UPDATE rate_limits SET n = n - 1 WHERE day = ?1 AND ip_hash = ?2 AND n > 0`)

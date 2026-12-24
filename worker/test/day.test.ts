@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kstDay, kstMonth, monthDays, previousMonth, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "../day";
+import { kstDay, kstMonth, previousMonth, secondsUntilKstMidnight, secondsUntilUtcMidnight, utcDay } from "../day";
 
 describe("kstDay", () => {
   it("rolls over at Korean midnight (15:00 UTC)", () => {
@@ -22,11 +22,9 @@ describe("months", () => {
     expect(kstMonth(new Date("2026-12-31T15:00:00Z"))).toBe("2027-01");
   });
 
-  it("steps back a month and gives day bounds", () => {
+  it("steps back a month", () => {
     expect(previousMonth("2026-10")).toBe("2026-09");
     expect(previousMonth("2027-01")).toBe("2026-12");
-    expect(monthDays("2026-10")).toEqual({ first: "2026-10-01", next: "2026-11-01" });
-    expect(monthDays("2026-12")).toEqual({ first: "2026-12-01", next: "2027-01-01" });
   });
 });
 

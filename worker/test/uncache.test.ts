@@ -1,9 +1,9 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { uncacheTarget } from "../../scripts/uncache-key.ts";
-import { PROMPT_VERSION } from "../decode";
 import { type DecodeDeps, handleDecode } from "../handle-decode";
 import { inputKeys } from "../keys";
+import { PROMPT_VERSION } from "../prompt-version";
 import { type Direction, detectDirection, normalizeInput } from "../text";
 import { FakeAdapter, koOutput } from "./fixtures";
 
