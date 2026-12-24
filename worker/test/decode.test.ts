@@ -377,6 +377,41 @@ describe("POST /api/decode", () => {
     expect(await personSlots()).toEqual([{ n: 0 }]);
   });
 
+  it.each([
+    ["a D1 error", "D1_ERROR: Network connection lost."],
+    ["D1's daily limit", "D1_ERROR: Your account has exceeded D1's free tier daily row write limit."],
+  ])("gives the slot back and lets the error through when %s stops the model's first reservation", async (_, message) => {
+    const broken = failingStatements({ "INSERT INTO ai_daily": message });
+    const adapter = new FakeAdapter([koOutput()]);
+    const { events } = await logged(() =>
+      expect(
+        decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { DB: broken } as Partial<Env>),
+      ).rejects.toThrow(message),
+    );
+    expect(events).toEqual([]); // index.ts logs the error: unhandled, or storage_limit for D1's daily limit
+    expect(adapter.calls).toBe(0);
+    expect(await rows("ai_daily")).toEqual([]);
+    expect(await personSlots()).toEqual([{ n: 0 }]);
+  });
+
+  it("throws the reservation's error and logs nothing when giving the slot back fails too", async () => {
+    const thrown: string[] = [];
+    const broken = failingStatements(
+      { "INSERT INTO ai_daily": "D1_ERROR: Network connection lost.", "UPDATE rate_limits": "D1_ERROR: internal error" },
+      thrown,
+    );
+    const adapter = new FakeAdapter([koOutput()]);
+    const { events } = await logged(() =>
+      expect(
+        decode({ text: "it's giving", turnstileToken: "t" }, deps(adapter), {}, { DB: broken } as Partial<Env>),
+      ).rejects.toThrow("Network connection lost"),
+    );
+    expect(thrown).toEqual(["D1_ERROR: Network connection lost.", "D1_ERROR: internal error"]);
+    expect(events).toEqual([]);
+    expect(adapter.calls).toBe(0);
+    expect(await personSlots()).toEqual([{ n: 1 }]);
+  });
+
   it("refuses a body over 8KB before parsing it", async () => {
     const adapter = new FakeAdapter([new Error("unexpected model call")]);
     const res = await decode(JSON.stringify({ text: "x", pad: "가".repeat(3000), turnstileToken: "t" }), deps(adapter));
@@ -424,6 +459,23 @@ function failingReservation(table: "ai_daily" | "paid_daily", message: string): 
       if (prop !== "prepare") return Reflect.get(target, prop);
       return (sql: string) => {
         if (sql.includes(`INSERT INTO ${table}`) && ++reservations > 1) throw new Error(message);
+        return target.prepare(sql);
+      };
+    },
+  });
+}
+
+/** env.DB, except that a statement containing one of the keys of `failures` throws that key's message, noted in `thrown`. */
+function failingStatements(failures: Record<string, string>, thrown: string[] = []): D1Database {
+  return new Proxy(env.DB, {
+    get(target, prop) {
+      if (prop !== "prepare") return Reflect.get(target, prop);
+      return (sql: string) => {
+        const message = Object.entries(failures).find(([part]) => sql.includes(part))?.[1];
+        if (message) {
+          thrown.push(message);
+          throw new Error(message);
+        }
         return target.prepare(sql);
       };
     },
@@ -677,6 +729,25 @@ describe("paid overflow", () => {
       expect.objectContaining({ cache: "miss", fallback_failed: paidError.kind }),
     ]);
     expect(await cachedEntry("it's giving")).toBeNull();
+  });
+
+  // A D1 error at the paid model's first reservation goes up as it is (500 internal: how a missing
+  // paid_daily table shows). The person's slot follows the same rule as above.
+  it.each([
+    ["gives the slot back", "the free cap is full", [], 0],
+    ["gives the slot back", "the free model is down twice", [new ProviderError("upstream 500", "unavailable")], 0],
+    ["keeps the slot used", "two free replies are invalid", ["not json at all"], 1],
+  ] as const)("%s when %s and a D1 error stops the paid model's first reservation", async (_, __, freeReplies, slot) => {
+    if (!freeReplies.length) await fillFreeCap();
+    const broken = failingStatements({ "INSERT INTO paid_daily": "D1_ERROR: no such table: paid_daily: SQLITE_ERROR" });
+    const free = freeReplies.length ? new FakeAdapter([...freeReplies]) : unused();
+    const paid = haiku([koOutput()]);
+    await expect(
+      decode({ text: "it's giving", turnstileToken: "t" }, deps(free, true, NOW, paid), {}, { ...PAID, DB: broken } as Partial<Env>),
+    ).rejects.toThrow("no such table: paid_daily");
+    expect(paid.calls).toBe(0);
+    expect(await rows("paid_daily")).toEqual([]);
+    expect(await personSlots()).toEqual([{ n: slot }]);
   });
 
   it("answers refused when the paid model declines this input twice", async () => {

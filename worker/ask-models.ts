@@ -107,16 +107,31 @@ export interface AskedModels {
  * decisions: Workers AI first with a paid overflow (2026-10-19), then Anthropic first with the free
  * model as the backup (2026-10-22), used only for limits (later on 2026-10-22), then Workers AI
  * alone, with no backup and no paid calls (2026-12-22, values in wrangler.jsonc).
+ *
+ * `giveSlotBack` returns the person's daily slot (handleDecode's refund). When D1 throws while a
+ * model's first slot is being reserved, it is called unless the primary got a billed reply to this
+ * input, and the error goes up to the caller.
  */
 export async function askModels(
   env: Env,
   { primary, primaryLane, backup, backupLane, lanes }: Models,
   create: typeof createAdapter,
   input: { text: string; direction: Direction; key: string },
+  giveSlotBack: () => Promise<void>,
 ): Promise<AskedModels> {
-  const attempt = async (provider: ProviderName, logFields: Record<string, unknown>): Promise<Attempt> => {
+  const attempt = async (provider: ProviderName, logFields: Record<string, unknown>, repliedBefore = false): Promise<Attempt> => {
     const { reserve } = lanes[LANE[provider]];
-    if (!(await reserve())) return { called: false, failed: "daily_cap" };
+    let reserved: boolean;
+    try {
+      reserved = await reserve();
+    } catch (err) {
+      // The model isn't called. The error goes up as it is, and index.ts answers 500 internal (how a
+      // missing table shows, docs/OPERATIONS.md) or storage_limit (D1's daily limit). A failure to
+      // give the slot back isn't logged: the reservation's error is the one that goes up.
+      if (!repliedBefore) await giveSlotBack().catch(() => {});
+      throw err;
+    }
+    if (!reserved) return { called: false, failed: "daily_cap" };
     const adapter = create(env, provider);
     try {
       const run = await runDecode(adapter, input.text, input.direction, logFields, { beforeRetry: reserve });
@@ -160,7 +175,7 @@ export async function askModels(
   if (lanes[backupLane].cap === 0) return { first, skipped: "limit_0" };
   const why = first.failed === "daily_cap" ? "cap" : first.failed === "quota" || first.failed === "credit" ? first.failed : "failed";
   const fallback: FallbackReason = `${primaryLane}_${why}`;
-  const second = await attempt(backup, { key: input.key, fallback });
+  const second = await attempt(backup, { key: input.key, fallback }, first.replied);
   return second.called ? { first, second, fallback } : { first, skipped: "daily_cap" };
 }
 

@@ -211,8 +211,11 @@ export async function handleDecode(
     });
   }
 
-  // 4. Models
-  const asked = await askModels(env, models, deps.createAdapter, { text, direction, key: countKey });
+  // 4. Models. A D1 error while a model's first slot is reserved throws here (500, or storage_limit
+  //    for D1's daily limit), after this person's slot is given back by the rule below.
+  const asked = await askModels(env, models, deps.createAdapter, { text, direction, key: countKey }, () =>
+    refundDailyLimit(env.DB, day, ipHash),
+  );
   const { first, second, fallback, skipped } = asked;
   const { run, adapter } = second ?? first;
   if (!run || !adapter) {
