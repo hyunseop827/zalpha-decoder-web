@@ -1,8 +1,9 @@
 // Rule-based scoring for the translation eval set (`checks` in scripts/samples.json). Every check is
 // a plain string test, so a score says which rule a reply broke, not how good it reads.
 // scripts/run-samples.mjs scores each run with it; worker/test/eval-score.test.ts covers the rules.
-// Node runs this file with type stripping, so imports name the .ts file, and nothing past
-// worker/text.ts can be imported (worker/schema.ts pulls in zod, worker/decode.ts the prompt .md).
+// Node runs this file with type stripping, so imports name the .ts file. worker/schema.ts is there
+// for its type only: its own imports name no extension, so Node can't load it.
+import type { DecodeResult } from "../worker/schema.ts";
 import { type Direction, TARGET_LANGUAGE, compact, countScripts } from "../worker/text.ts";
 
 /**
@@ -104,18 +105,6 @@ export interface CheckResult {
   detail?: string;
 }
 
-interface Rendering {
-  text: string;
-  why: string;
-}
-
-interface DecodeBody {
-  direction: Direction;
-  renderings: { formal: Rendering; casual: Rendering; meme: Rendering & { exact_match: boolean } };
-  terms: { term: string; meaning: string; origin: string }[];
-  caution: string;
-}
-
 const STYLES = ["formal", "casual", "meme"] as const;
 
 // Emoji, not text symbols: ™, ©, ↔ or ♡ without U+FE0F pass; flags and keycaps (7️⃣) don't.
@@ -187,13 +176,13 @@ function isHasipsio(end: string): boolean {
   return syllable !== undefined && (syllable.codePointAt(0)! - 0xac00) % 28 === 17; // final ㅂ
 }
 
-function asDecodeBody(body: unknown): DecodeBody | null {
-  const b = body as Partial<DecodeBody> | null;
+function asDecodeResult(body: unknown): DecodeResult | null {
+  const b = body as Partial<DecodeResult> | null;
   if (!b || typeof b !== "object" || !b.renderings || !Array.isArray(b.terms)) return null;
-  return b as DecodeBody;
+  return b as DecodeResult;
 }
 
-function explanations(body: DecodeBody): { field: string; text: string }[] {
+function explanations(body: DecodeResult): { field: string; text: string }[] {
   return [
     ...STYLES.map((s) => ({ field: `${s}.why`, text: body.renderings[s].why })),
     ...body.terms.flatMap((t) => [
@@ -215,10 +204,10 @@ export function scoreSample(run: SampleRun): CheckResult[] {
   const checks = run.checks ?? {};
   const direction = checks.direction ?? (run.lang === "en" ? "en-ko" : "ko-en");
   const target = TARGET_LANGUAGE[direction];
-  const body = run.status === 200 ? asDecodeBody(run.body) : null;
+  const body = run.status === 200 ? asDecodeResult(run.body) : null;
 
   // Each test returns a failure reason, or null when the reply passes.
-  const tests: [CheckId, (b: DecodeBody) => string | null][] = [
+  const tests: [CheckId, (b: DecodeResult) => string | null][] = [
     ["ok", () => null],
     ["direction", (b) => (b.direction === direction ? null : `${b.direction}로 감지`)],
   ];

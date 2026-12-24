@@ -1,28 +1,10 @@
+import type { PopularPayload } from "../../worker/popular";
+import type { DecodeResult } from "../../worker/schema";
 // The API's own length limit, and the rule it uses for direction "auto".
 import { type Direction, MAX_INPUT_CHARS, detectDirection } from "../../worker/text";
 import { TIMED_OUT, errorMessage, failureCode, isPunctuationOnly, msLeft, raceTimeout } from "./page-rules";
 
-type Style = "formal" | "casual" | "meme";
-
-interface DecodeResponse {
-  direction: Direction;
-  renderings: Record<Style, { text: string; why: string }> & { meme: { exact_match: boolean } };
-  terms: { term: string; meaning: string; origin: string }[];
-  caution: string;
-  cached: boolean;
-}
-
-// Items are expressions (terms the model picked out), not whole input sentences. One list per
-// language (en-ko: English expressions, ko-en: Korean ones), each for a KST month ("YYYY-MM").
-interface PopularList {
-  direction: Direction;
-  month: string;
-  items: { text: string; count: number }[];
-}
-
-interface PopularResponse {
-  lists?: PopularList[];
-}
+type Style = keyof DecodeResult["renderings"];
 
 const POPULAR_LIST_NAME: Record<Direction, string> = { "en-ko": "영어 표현", "ko-en": "한국어 표현" };
 const POPULAR_NOTE = "많이 찾은 순서예요. 누르면 바로 디코드해요.";
@@ -115,7 +97,7 @@ let manualDirection: Direction | null = null;
 // A popular item fixes the direction only for that item; typing new text goes back to auto.
 let directionFromPopular = false;
 let busy = false;
-let lastResult: DecodeResponse | null = null;
+let lastResult: DecodeResult | null = null;
 // The sentence the results on screen are for, put back if a newer decode fails.
 let lastSource: { text: string; direction: Direction } | null = null;
 
@@ -400,7 +382,7 @@ async function decode(raw: string) {
     hideTurnstileHint();
     setBusy("decoding");
     const { res, body } = await postDecode({ text, direction, turnstileToken: token ?? undefined });
-    const data = body as DecodeResponse | null;
+    const data = body as DecodeResult | null;
     if (!res.ok || !data?.renderings) throw new Error(failureCode(res.status, body));
     renderResult(data, text);
   } catch (err) {
@@ -433,7 +415,7 @@ function showSource(text: string, direction: Direction) {
   resultSource.hidden = false;
 }
 
-function renderResult(data: DecodeResponse, text: string) {
+function renderResult(data: DecodeResult, text: string) {
   lastResult = data;
   const labels = LABELS[data.direction === "en-ko" ? "ko" : "en"];
   results.lang = data.direction === "en-ko" ? "ko" : "en";
@@ -514,7 +496,7 @@ function renderPopularDisabled() {
 }
 
 async function loadPopular() {
-  let data: PopularResponse;
+  let data: Partial<PopularPayload>;
   // Without the list, the wide-screen layout drops its column instead of leaving it empty.
   const noPopular = () => popular.parentElement?.classList.add("no-popular");
   try {
