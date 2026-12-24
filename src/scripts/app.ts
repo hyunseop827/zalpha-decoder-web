@@ -465,6 +465,9 @@ function renderResult(data: DecodeResult, text: string) {
   }
 }
 
+// Each copy button's timer for taking "복사됨" (or "Copied") and the check mark off again.
+const copiedTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+
 results.addEventListener("click", async (e) => {
   const button = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
   if (!button || !lastResult) return;
@@ -475,13 +478,20 @@ results.addEventListener("click", async (e) => {
     return;
   }
   const labels = LABELS[lastResult.direction === "en-ko" ? "ko" : "en"];
-  const original = button.getAttribute("aria-label") ?? "";
   button.classList.add("is-copied");
   button.setAttribute("aria-label", labels.copied);
-  setTimeout(() => {
-    button.classList.remove("is-copied");
-    button.setAttribute("aria-label", original);
-  }, 1500);
+  // Another copy on the same button starts the 1.5 s over.
+  clearTimeout(copiedTimers.get(button));
+  copiedTimers.set(
+    button,
+    setTimeout(() => {
+      button.classList.remove("is-copied");
+      // The label for the result on screen by then, as renderResult sets it: a newer result, maybe
+      // in the other language, may have arrived since the copy.
+      const current = LABELS[lastResult!.direction === "en-ko" ? "ko" : "en"];
+      button.setAttribute("aria-label", current.copy(current[style]));
+    }, 1500),
+  );
 });
 
 /* ---------- Popular ---------- */
