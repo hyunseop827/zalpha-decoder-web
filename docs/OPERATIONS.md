@@ -4,7 +4,7 @@
 
 ## 로컬 개발
 
-필요한 것: Node.js 22.22 이상(`.node-version`은 22), Cloudflare 계정. 유료 API 키는 필요 없다. 로컬도 운영처럼 Workers AI만 쓴다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`, 소유자 결정 2026-12-22). Workers AI는 `wrangler dev`에서도 원격으로 호출되므로 `npx wrangler login`이 필요하고, 운영 사이트와 같은 계정의 무료 할당(하루 10,000 neurons)을 쓴다. 그래서 로컬 상한을 낮게 두었다(`GLOBAL_DAILY_LIMIT=50`. 프롬프트 v6 기준으로 할당의 약 14%). 캐시 적중은 할당을 쓰지 않는다.
+필요한 것: Node.js 22.22 이상(`.node-version`은 22), Cloudflare 계정. 유료 API 키는 필요 없다. 로컬도 운영처럼 Workers AI만 쓴다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`, 결정 2026-12-22). Workers AI는 `wrangler dev`에서도 원격으로 호출되므로 `npx wrangler login`이 필요하고, 운영 사이트와 같은 계정의 무료 할당(하루 10,000 neurons)을 쓴다. 그래서 로컬 상한을 낮게 두었다(`GLOBAL_DAILY_LIMIT=50`. 프롬프트 v6 기준으로 할당의 약 14%). 캐시 적중은 할당을 쓰지 않는다.
 
 ```bash
 npm ci
@@ -18,14 +18,14 @@ npm run dev                      # 사이트를 빌드하고 http://localhost:87
 - 로컬에서는 Cloudflare가 공개한 Turnstile 테스트 키를 쓴다. 사이트 키는 `1x00000000000000000000AA`, 비밀 키는 `.dev.vars.example`에 있고, 둘 다 항상 통과한다.
 - Cron을 직접 실행(기한이 지난 행 삭제 → `popular.json` 갱신): `curl http://localhost:8787/cdn-cgi/handler/scheduled`. `.dev.vars.example`은 `POPULAR_MIN_COUNT=1`이라, 표현이 한 번만 집계돼도 목록에 나온다.
 - 같은 사람(로컬에서는 모두 같은 IP)이 같은 표현을 다시 찾으면 그날은 더 세지 않는다. 로그의 `count` 줄에서 `counted`와 `already_seen`으로 확인한다. 로컬에서 다시 세려면 로컬 D1의 표시를 지운다: `npx wrangler d1 execute zalpha-decoder --local --command "DELETE FROM expression_seen"`
-- 로컬은 Workers AI만 쓴다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`, `GLOBAL_DAILY_LIMIT=50`). 운영(`wrangler.jsonc`)과 같은 모델이고 상한만 낮다. UTC 날짜 하루 50회(재시도 포함)를 넘으면 `daily_cap_reached`다. 로컬 상한은 로컬 D1의 `ai_daily`로 센다. 계정의 무료 할당이 바닥나면 `quota_exhausted`다. 평가 실행처럼 새 문장을 많이 보낼 때는 먼저 소유자에게 알린다. 운영 사이트와 같은 할당을 쓰기 때문이다.
-- 예전에 복사한 `.dev.vars`는 값이 다르다. `MODEL_PROVIDER=anthropic`이 든 파일(2026-10-22 저녁부터 2026-12-23까지의 예시)은 그대로 두면 계속 Claude를 부른다. 키가 들어 있으면 새 문장마다 과금되고, 키가 없으면 새 디코드가 모두 `model_unavailable`이다. 그보다 오래된 파일은 Workers AI로만 돈다(`MODEL_PROVIDER=workers-ai`가 들어 있거나, 그 줄이 없어서 `wrangler.jsonc`의 값을 따른다). 다만 로컬 상한이 예전 값(`GLOBAL_DAILY_LIMIT=1000`, 그 줄이 없으면 `wrangler.jsonc`의 400)이라, 로컬 실행이 운영 사이트와 함께 쓰는 무료 할당을 다 쓸 수 있다. 로컬을 지금 예시와 맞추려면 `.dev.vars.example`을 다시 복사한다.
+- 로컬은 Workers AI만 쓴다(`.dev.vars.example`의 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=`, `PAID_DAILY_LIMIT=0`, `GLOBAL_DAILY_LIMIT=50`). 운영(`wrangler.jsonc`)과 같은 모델이고 상한만 낮다. UTC 날짜 하루 50회(재시도 포함)를 넘으면 `daily_cap_reached`다. 로컬 상한은 로컬 D1의 `ai_daily`로 센다. 계정의 무료 할당이 바닥나면 `quota_exhausted`다. 평가 실행처럼 새 문장을 많이 보내면 운영 사이트와 함께 쓰는 무료 할당이 그만큼 줄어든다.
+- 예전에 복사한 `.dev.vars`는 값이 다르다. `MODEL_PROVIDER=anthropic`이 든 파일(2026-10-22 저녁부터 2026-12-23까지의 예시)은 그대로 두면 계속 Claude를 부른다. 유효한 키가 들어 있으면 새 문장마다 과금되고, 키가 없거나 지운 키면 새 디코드가 모두 `model_unavailable`이다. 그보다 오래된 파일은 Workers AI로만 돈다(`MODEL_PROVIDER=workers-ai`가 들어 있거나, 그 줄이 없어서 `wrangler.jsonc`의 값을 따른다). 다만 로컬 상한이 예전 값(`GLOBAL_DAILY_LIMIT=1000`, 그 줄이 없으면 `wrangler.jsonc`의 400)이라, 로컬 실행이 운영 사이트와 함께 쓰는 무료 할당을 다 쓸 수 있다. 로컬을 지금 예시와 맞추려면 `.dev.vars.example`을 다시 복사한다.
 - 값 하나를 그 실행에만 바꾸려면 `npx wrangler dev --var GLOBAL_DAILY_LIMIT:100`처럼 띄운다. `--var`가 `.dev.vars`보다 우선한다(2026-10-22 확인). `npx wrangler dev`는 사이트를 빌드하지 않으므로 `dist/`가 없으면 `npm run dev`를 한 번 먼저 띄운다.
-- Claude로 돌려 보기(유료, 운영에서는 꺼 둔 순서): `.dev.vars`의 `# ANTHROPIC_API_KEY=` 줄에서 `#`를 지우고 키를 넣은 뒤 `npx wrangler dev --var MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:200`으로 띄운다. 새 문장마다 과금되므로(1건 약 $0.0004~0.001) 먼저 소유자에게 묻는다. 이렇게 띄우면 Claude가 먼저이고 보조는 없다. 한국 날짜 하루 200회(약 $0.2)를 넘으면 `daily_cap_reached`이고, Claude가 429를 주면 바로 `model_busy`다. 키가 없으면 새 디코드가 모두 `model_unavailable`이다(`model_skipped` 줄). Claude 모델을 바꿔 보려면 `--var ANTHROPIC_MODEL:<모델 id>`를 더한다(예: `claude-sonnet-5-5`. 1건이 Haiku의 10배가 넘는다).
+- Claude로 돌려 보기(유료, 운영에서는 꺼 둔 순서): `.dev.vars`의 `# ANTHROPIC_API_KEY=` 줄에서 `#`를 지우고 키를 넣은 뒤 `npx wrangler dev --var MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:200`으로 띄운다. 새 문장마다 과금된다(1건 약 $0.0004~0.001). 이렇게 띄우면 Claude가 먼저이고 보조는 없다. 한국 날짜 하루 200회(약 $0.2)를 넘으면 `daily_cap_reached`이고, Claude가 429를 주면 바로 `model_busy`다. 키가 없으면 새 디코드가 모두 `model_unavailable`이다(`model_skipped` 줄). Claude 모델을 바꿔 보려면 `--var ANTHROPIC_MODEL:<모델 id>`를 더한다(예: `claude-sonnet-5-5`. 1건이 Haiku의 10배가 넘는다).
 - 모델끼리 비교할 때는 모델마다 `--persist-to <새 폴더>`를 붙여 로컬 저장소를 따로 쓴다. 캐시 키에 모델 이름이 없어서, 같은 저장소면 앞 모델의 답이 캐시에서 나온다. 새 폴더에는 먼저 마이그레이션을 적용한다: `npx wrangler d1 migrations apply zalpha-decoder --local --persist-to <폴더>`.
 - 테스트는 `.dev.vars`와 상관없이 Workers AI 먼저, 보조 없음, 키 빈 값, `MODEL_FALLBACK_ON=any`로 돈다(`vitest.config.ts`). 보조를 켜는 테스트와 `limits` 테스트는 그 값을 따로 넣는다. Claude 쪽 테스트도 가짜 모델만 쓴다.
 - 배포 때와 같은 검사(타입 검사 → 테스트 → 사이트 빌드 → 화면 스크립트 검사): `npm run check`. 하나씩 돌리려면 `npm run typecheck`, `npm test`, `npm run build`. `npm run dev`(`astro build && wrangler dev`)는 화면 스크립트 검사를 하지 않는다.
-- 번역 평가 세트 실행: `npm run samples`. 쓰는 법과 옵션은 [번역 품질 평가 세트](EVALUATION.md#번역-품질-평가-세트-43문장)에 있다. 한 번에 무료 할당의 약 10%를 쓰므로 먼저 소유자에게 알린다. 43문장에 재시도까지 최대 86회를 부르므로, 로컬 상한(50)을 그 실행에만 올려서 띄운다(`npx wrangler dev --var GLOBAL_DAILY_LIMIT:100`).
+- 번역 평가 세트 실행: `npm run samples`. 쓰는 법과 옵션은 [번역 품질 평가 세트](EVALUATION.md#번역-품질-평가-세트-43문장)에 있다. 한 번에 무료 할당의 약 10%를 쓴다. 43문장에 재시도까지 최대 86회를 부르므로, 로컬 상한(50)을 그 실행에만 올려서 띄운다(`npx wrangler dev --var GLOBAL_DAILY_LIMIT:100`).
 - Lighthouse(모바일): `npm run dev`를 띄우고 `npx lighthouse http://localhost:8787/ --form-factor=mobile --only-categories=performance,accessibility,seo,best-practices`. 기본 빌드는 검색 노출을 막아 두어서 SEO 점수가 낮게 나온다(의도한 것). SEO까지 보려면 `PUBLIC_ALLOW_INDEXING=true npm run dev`로 빌드한다.
 
 ### 환경 변수
@@ -94,7 +94,7 @@ npm run uncache:local -- '문장'               # npm run dev의 로컬 KV
 
 ### 표현 내리기와 되돌리기
 
-인기 목록은 자동으로 노출된다(소유자 결정 2026-10-19, (가) 방식). 자동 필터를 빠져나간 표현(실존 인물을 놀리는 말, 광고 문구 등)은 소유자가 위의 명령으로 직접 내린다.
+인기 목록은 자동으로 노출된다(결정 2026-10-19). 자동 필터를 빠져나간 표현(실존 인물을 놀리는 말, 광고 문구 등)은 소유자가 위의 명령으로 직접 내린다.
 
 - 표현은 화면에 보이는 대로 적으면 된다. 대소문자, 문장부호, 반복 글자(`ㅋㅋㅋㅋ`)는 집계 때와 같은 규칙으로 정규화해서 같은 표현 해시를 찾는다. 영어 쪽(`en-ko`)과 한국어 쪽(`ko-en`)을 둘 다 막는다. 한국어 문장 속 영어 슬랭(`이 노래 slaps`)은 한국어 쪽으로 세지기 때문이다.
 - 내리기: `expression_counts`의 행을 누적 횟수까지 그대로 `blocked_expressions`로 옮기고, 아직 세지 않은 쪽은 횟수 0인 행으로 막는다. 그 뒤로는 그 표현이 어느 쪽 결과에 나와도 세지 않고(중복 확인 표시도 남기지 않는다), 인기 목록 갱신에서도 뺀다. KV의 `popular.json`에서도 바로 빼므로 정각을 기다리지 않는다(사이트에는 캐시 때문에 몇 분 걸릴 수 있다). 캐시를 고치지 못하면 그렇다고 알려 주고, 다음 정각 갱신 때 빠진다. 다시 실행하면 캐시만 다시 고친다.
@@ -108,7 +108,7 @@ npm run uncache:local -- '문장'               # npm run dev의 로컬 KV
 
 ## 로그
 
-- 어디서 보나: Cloudflare 대시보드 → Workers → `zalpha-decoder-web` → Observability(Logs) 탭. 최근 7일치를 보관한다. 무료 플랜도 7일이다(Cloudflare 문서 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)의 Limits 표와 [Observability 요금](https://developers.cloudflare.com/observability/pricing/). 2026-12-23에 확인해 "3일"에서 고쳤다). 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
+- 어디서 보나: Cloudflare 대시보드 → Workers & Pages → `zalpha-decoder-web` → Observability 탭. 최근 7일치를 보관한다. 무료 플랜도 7일이다(Cloudflare 문서 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)의 Limits 표와 [Observability 요금](https://developers.cloudflare.com/observability/pricing/). 2026-12-23에 확인해 "3일"에서 고쳤다). 실시간으로는 `npx wrangler tail zalpha-decoder-web`(켜 둔 동안만 보이고 저장되지 않는다), 로컬은 `npm run dev`를 띄운 터미널에 찍힌다.
 - 이 탭에는 Worker가 찍는 줄 말고 Cloudflare가 Worker 실행마다 남기는 기록(invocation log)도 있다. `observability`를 켜면 기본으로 남는다. 요청의 기록에는 요청 헤더(방문자 IP가 든 `cf-connecting-ip` 포함), 접속 위치 같은 `cf` 정보, 경로, 응답 상태가 들어가고, 요청 본문과 응답 본문은 들어가지 않는다. 한 IP가 API에 요청을 몰아 보낼 때 누구인지 볼 수 있는 곳이 이 기록이다. Worker가 직접 찍는 줄에는 IP도 입력 문장도 없다. 끄는 방법과 개인정보 쪽 설명은 [개인정보와 남용 방지](ARCHITECTURE.md#개인정보와-남용-방지)에 있다.
 - 형식: 이벤트마다 JSON 한 줄이다. 이벤트 이름과 항목 이름은 영어로 둔다(대시보드에서 이 이름으로 검색한다). 주요 이벤트: `decode`, `model_call`, `count`, `usage`, `cleanup`, `popular_rebuilt`.
 - 2026-12-22부터 모델은 Workers AI 하나다([지금 설정](MODELS.md#지금-설정-무료-모델만-2026-12-22부터)). 모델 쪽 문제에 한국어 `msg`가 붙는 줄은 둘뿐이다. 무료 할당이 바닥난 `model_call`(`error: "quota"`, "무료 AI 할당이 바닥났어요. 09:00(한국 시간)에 다시 채워져요.")과, 오늘 호출이 상한의 80%(400이면 320회) 이상인 정각의 `usage_warning`(`kind: "free"`)이다. Workers AI가 장애이거나 속도 제한에 걸려 새 문장이 실패할 때는 `msg` 줄이 찍히지 않는다. 그때는 `model_call` 줄의 `error`(`unavailable`, `rate_limited`)와 `decode` 줄의 `failed`로 찾는다. 하루 상한이 차서 부르지 않은 요청은 `decode` 줄에 `rejected: "daily_cap"`으로 남는다. `fallback_warning`은 찍히지 않는다. `reserve_error`와 `decode_error`의 `msg`에는 보조 모델과 `limits` 이야기가 들어 있다(Claude가 주 모델일 때 쓴 문구다). 지금은 보조가 없으므로 그 부분은 해당하지 않고, 방문자는 두 경우 모두 `model_unavailable`을 받는다.
@@ -171,7 +171,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 ### 되돌리기와 복구
 
 - **코드 되돌리기**: 대시보드 → Workers → `zalpha-decoder-web` → Deployments에서 이전 버전을 고르거나 `npx wrangler rollback`. 그다음 문제 커밋을 `git revert <커밋>`으로 되돌려 push한다. 이걸 안 하면 다음 push 때 문제 코드가 다시 배포된다.
-- **되돌리면 그 버전의 설정도 함께 돌아온다.** Worker 버전에는 코드와 함께 그때의 변수(`MODEL_PROVIDER`, `MODEL_FALLBACK`, `PAID_DAILY_LIMIT` 등)가 들어 있다. 무료 전용 설정(커밋 `87d47bc`)을 처음 배포한 버전보다 앞선 버전은 2026-10-19의 `e901a25`부터 모두 Claude를 주 모델이나 보조 모델로 부르고, 바로 앞 버전(`43c5fce`)은 Claude가 주 모델에 상한이 하루 3,000회다. 그 버전으로 되돌리면 `ANTHROPIC_API_KEY`가 살아 있는 동안 새 문장마다 과금되고(하루 최대 약 $1.2~3), 키를 폐기한 뒤라면 새 문장이 모두 `model_unavailable`로 실패한다. `npx wrangler rollback`은 버전을 지정하지 않으면 바로 앞 배포의 버전을 고르므로, 무료 전용 설정을 배포한 직후에는 그 유료 버전이 대상이다. 그래서 무료 전용 배포보다 앞선 버전으로는 되돌리지 않고, 문제 커밋을 `git revert`해서 push한다. 어쩔 수 없이 되돌렸다면 바로 대시보드(Worker → Settings → Variables and Secrets)에서 세 값을 `workers-ai`, 빈 값, `0`으로 바꾸고, 새 문장의 `decode` 줄에 `provider: "workers-ai"`가 찍히는지 확인한다([배포 뒤 확인](#배포-뒤-확인)).
+- **되돌리면 그 버전의 설정도 함께 돌아온다.** Worker 버전에는 코드와 함께 그때의 변수(`MODEL_PROVIDER`, `MODEL_FALLBACK`, `PAID_DAILY_LIMIT` 등)가 들어 있다. 무료 전용 설정(커밋 `87d47bc`)을 처음 배포한 버전보다 앞선 버전은 2026-10-19의 `e901a25`부터 모두 Claude를 주 모델이나 보조 모델로 부르고, 바로 앞 버전(`43c5fce`)은 Claude가 주 모델에 상한이 하루 3,000회다. 그 버전으로 되돌리면 새 문장이 모두 `model_unavailable`로 실패한다(Anthropic 키를 2026-12-24에 지웠다). 유효한 키를 다시 넣은 뒤라면 새 문장마다 과금된다(하루 최대 약 $1.2~3). `npx wrangler rollback`은 버전을 지정하지 않으면 바로 앞 배포의 버전을 고르므로, 무료 전용 설정을 배포한 직후에는 그 유료 버전이 대상이다. 그래서 무료 전용 배포보다 앞선 버전으로는 되돌리지 않고, 문제 커밋을 `git revert`해서 push한다. 어쩔 수 없이 되돌렸다면 바로 대시보드(Worker → Settings → Variables and Secrets)에서 세 값을 `workers-ai`, 빈 값, `0`으로 바꾸고, 새 문장의 `decode` 줄에 `provider: "workers-ai"`가 찍히는지 확인한다([배포 뒤 확인](#배포-뒤-확인)).
 - 마이그레이션은 코드를 되돌려도 되돌아가지 않는다. 그래서 마이그레이션은 추가만 하고, 이전 코드가 새 테이블 구조에서도 돌게 만든다(`0006`의 트리거가 이전 버전의 집계를 옮겨 적는 것도 그래서다).
 - **DB 되돌리기(D1 Time Travel)**: 잘못된 SQL이나 명령으로 데이터가 망가졌을 때 DB 전체를 특정 시각으로 되돌린다. 무료 플랜은 최근 7일까지다. 되돌린 시각 뒤의 기록(집계, 내린 표현, 일일 제한)은 모두 사라진다.
 
@@ -290,7 +290,7 @@ npm run deploy                   # = 사이트 키 확인을 켠 npm run check &
 - 키가 만료·폐기됐으면 `model_call`에 `error: "config"`와 `msg`가 찍힌다. 그 버전에서는 Workers AI가 대신 답했고(`decode`의 `fallback: "paid_failed"`), 지금 버전에서는 `model_unavailable`이다. 크레딧이 떨어졌으면 지금은 `error: "credit"`이고 Workers AI가 대신 답한다(`fallback: "paid_credit"`). 자세한 것은 아래 `0003` 절에 있다.
 - 배포 뒤에도 그 전에 캐시된 답(대부분 무료 모델이 v6로 만든 것)은 최대 30일 그대로 나간다. Claude가 답하는 것은 새 문장뿐이다.
 - 문제가 생기면 대시보드에서 `MODEL_PROVIDER`를 `workers-ai`로 바꾼다. 바로 Claude 호출이 멈추고 Workers AI만 답한다. 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로, 예전 순서로 계속 두려면 `wrangler.jsonc`도 `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=anthropic`, `MODEL_FALLBACK_ON=any`, `PAID_DAILY_LIMIT=100`으로 고친다.
-- **실행 지역(2026-10-22).** 한국에서 들어온 무료 플랜 요청은 Cloudflare 홍콩 데이터센터(`colo=HKG`)가 받는다. Worker가 홍콩에서 돌면 Anthropic이 Claude 호출을 `403 forbidden "Request not allowed"`로 거절한다(`model_call`에 `error: "config"`). 전환 직후 실제로 세 번 모두 이렇게 거절됐고, Workers AI가 대신 답했다. 같은 키는 한국에서 직접 부를 때 잘 됐다. 그래서 `wrangler.jsonc`의 `placement`(`"region": "aws:ap-northeast-1"`)로 `/api/*`를 도쿄 근처에서 돌린다. 정적 화면은 그대로 가까운 곳에서 나간다. 어디서 돌았는지는 응답 헤더 `cf-placement`(예: `remote-NRT`)로 본다. 이 컴퓨터에서 어느 데이터센터로 가는지는 `curl -s https://zalpha-decoder-web.hs827.workers.dev/cdn-cgi/trace`의 `colo=`로 본다. D1과 거리가 조금 멀어져 새 번역 1건이 수십~수백 ms 느려질 수 있다. 이 설정을 배포한 뒤(2026-10-22 11:56) 홍콩으로 들어온 새 문장에 Claude가 정상으로 답했다(12:00 확인). 지금 설정(`limits`)에서 이 403이 다시 생기면 Gemma가 대신 답하지 않고 새 문장마다 `model_unavailable`이 나간다.
+- **실행 지역(2026-10-22).** 한국에서 들어온 무료 플랜 요청은 Cloudflare 홍콩 데이터센터(`colo=HKG`)가 받는다. Worker가 홍콩에서 돌면 Anthropic이 Claude 호출을 `403 forbidden "Request not allowed"`로 거절한다(`model_call`에 `error: "config"`). 전환 직후 실제로 세 번 모두 이렇게 거절됐고, Workers AI가 대신 답했다. 같은 키는 한국에서 직접 부를 때 잘 됐다. 그래서 `wrangler.jsonc`의 `placement`(`"region": "aws:ap-northeast-1"`)로 `/api/*`를 도쿄 근처에서 돌린다. 정적 화면은 그대로 가까운 곳에서 나간다. 어디서 돌았는지는 응답 헤더 `cf-placement`(예: `remote-NRT`)로 본다. 지금 접속한 곳에서 어느 데이터센터로 가는지는 `curl -s https://zalpha-decoder-web.hs827.workers.dev/cdn-cgi/trace`의 `colo=`로 본다. D1과 거리가 조금 멀어져 새 번역 1건이 수십~수백 ms 느려질 수 있다. 이 설정을 배포한 뒤(2026-10-22 11:56) 홍콩으로 들어온 새 문장에 Claude가 정상으로 답했다(12:00 확인). 지금 설정(`limits`)에서 이 403이 다시 생기면 Gemma가 대신 답하지 않고 새 문장마다 `model_unavailable`이 나간다.
 
 #### 월별 인기 목록 버전을 배포하기 전에 (마이그레이션 0006)
 

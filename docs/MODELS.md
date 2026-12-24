@@ -2,7 +2,7 @@
 
 모델과 프롬프트, 모델 순서와 하루 상한, Workers AI 무료 할당 실측을 적은 문서다. 2026-12-23에 README에서 옮겼다. 구조와 API는 [ARCHITECTURE.md](ARCHITECTURE.md), 명령과 로그는 [OPERATIONS.md](OPERATIONS.md), 번역 평가는 [EVALUATION.md](EVALUATION.md), 남은 일은 [FOLLOW-UP.md](FOLLOW-UP.md)에 있다.
 
-> **2026-12-22 (소유자 결정)**: 지금은 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI가 번역하고, 유료 모델(Anthropic Claude)은 코드에 남아 있지만 부르지 않는다. 지금 설정은 바로 아래 "지금 설정"에 있다. "모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)" 절은 2026-10-22부터 이 설정이 배포되기 전까지 쓴 순서의 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
+> **2026-12-22 결정**: 지금은 무료 모델만 쓴다. 새 문장은 Cloudflare Workers AI가 번역하고, 유료 모델(Anthropic Claude)은 코드에 남아 있지만 부르지 않는다. 지금 설정은 바로 아래 "지금 설정"에 있다. "모델 순서와 상한 (Anthropic 먼저, 무료 모델 보조)" 절은 2026-10-22부터 이 설정이 배포되기 전까지 쓴 순서의 기록이고, `MODEL_PROVIDER`가 `anthropic`일 때만 맞다.
 >
 > 날짜에 대해: 결정한 날이 2026-12-22이고, 설정을 바꾼 커밋은 2026-12-23이다. 운영 사이트에는 그 커밋이 2026-12-24 01:36(한국 시간)에 배포된 때부터 적용됐고, 그때까지는 Claude가 먼저 답했다. 문서에서 "2026-12-22부터"라고 한 것은 이 결정에 따른 설정을 가리킨다.
 
@@ -25,7 +25,7 @@
 - 일시 정지: `DAILY_LIMIT`나 `GLOBAL_DAILY_LIMIT`를 `0`으로 두면 새 번역이 모두 멈춘다(`new_decodes_paused`). `PAID_DAILY_LIMIT=0`은 지금은 아무것도 멈추지 않는다.
 - 캐시: 답은 KV에 30일 저장된다(연락처처럼 보이는 입력은 뺀다). 캐시 키에 모델 이름이 없어서, 이 설정이 배포되기 전에 Claude가 답해 저장된 번역은 만료될 때까지(최대 30일) 그대로 나간다.
 - 로그: 매시 `usage` 줄의 `free`가 Workers AI 호출 수다. 오늘 호출이 상한의 80%(320회) 이상이면 `usage_warning`(`kind: "free"`)이 찍힌다. `fallback_warning`은 Claude가 주 모델일 때만 찍히므로 지금은 찍히지 않는다. Workers AI의 장애나 속도 제한에는 한국어 `msg` 줄이 없다([로그](OPERATIONS.md#로그)).
-- 유료 순서로 되돌리기: `wrangler.jsonc`에서 `PAID_DAILY_LIMIT`를 다시 올리고(예전 값 3,000) `MODEL_PROVIDER=anthropic`, `MODEL_FALLBACK=workers-ai`로 바꾼다. `MODEL_PROVIDER`가 `anthropic`인데 `PAID_DAILY_LIMIT`가 `0`이면 새 번역이 모두 멈추므로 세 값을 함께 바꾼다. 운영 Worker에 유효한 `ANTHROPIC_API_KEY` 시크릿이 있어야 한다. 화면의 `daily_cap_reached` 문구도 끝을 "한국 시간 자정이나 오전 9시에 다시 열려요."로 되돌린다(`src/scripts/page-rules.ts`. Claude 상한은 한국 자정에 풀린다. [오류 문구](ARCHITECTURE.md#오류-문구)). 그때의 규칙과 비용은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
+- 유료 순서로 되돌리기: `wrangler.jsonc`에서 `PAID_DAILY_LIMIT`를 다시 올리고(예전 값 3,000) `MODEL_PROVIDER=anthropic`, `MODEL_FALLBACK=workers-ai`로 바꾼다. `MODEL_PROVIDER`가 `anthropic`인데 `PAID_DAILY_LIMIT`가 `0`이면 새 번역이 모두 멈추므로 세 값을 함께 바꾼다. 예전 키는 2026-12-24에 지웠으므로, 새 키를 만들어 운영 Worker의 `ANTHROPIC_API_KEY` 시크릿에 넣어야 한다. 화면의 `daily_cap_reached` 문구도 끝을 "한국 시간 자정이나 오전 9시에 다시 열려요."로 되돌린다(`src/scripts/page-rules.ts`. Claude 상한은 한국 자정에 풀린다. [오류 문구](ARCHITECTURE.md#오류-문구)). 그때의 규칙과 비용은 아래 [모델 순서와 상한](#모델-순서와-상한-anthropic-먼저-무료-모델-보조)에 있다.
 
 ## 프롬프트와 검증
 
@@ -43,14 +43,14 @@
 
 - Claude: 키는 Worker 시크릿 `ANTHROPIC_API_KEY`(`npx wrangler secret put ANTHROPIC_API_KEY`)다. 시스템 프롬프트는 프롬프트 캐시를 쓴다. 모델을 바꾸려면 `ANTHROPIC_MODEL`만 고친다(예: `claude-sonnet-5-5`. 호출당 비용이 Haiku의 10배가 넘는다). 유료 API이므로 모델이나 상한을 바꾸기 전에 비용을 확인한다.
 
-소유자 결정(2026-10-22): 새 문장은 Claude Haiku 5.5(`MODEL_PROVIDER=anthropic`)가 번역한다. 무료 모델 Workers AI Gemma(`MODEL_FALLBACK=workers-ai`)는 Claude가 한도에 닿았을 때만 대신한다(`MODEL_FALLBACK_ON=limits`). 같은 날 11:46에 Claude 먼저로 바꿨을 때는 Claude가 어떤 이유로든 답하지 못하면 Gemma가 대신했고, 저녁에 "Claude 고정, 크레딧이나 한도가 다 차면 Gemma"로 좁혔다. 2026-10-19부터 그 전환까지는 반대였다. 무료 모델이 먼저 하고, 무료 쪽이 답하지 못한 요청만 Claude가 하루 100회까지 맡았다. 순서와 규칙은 변수 세 개로 정하므로 코드를 고치지 않고 바꿀 수 있다.
+결정(2026-10-22): 새 문장은 Claude Haiku 5.5(`MODEL_PROVIDER=anthropic`)가 번역한다. 무료 모델 Workers AI Gemma(`MODEL_FALLBACK=workers-ai`)는 Claude가 한도에 닿았을 때만 대신한다(`MODEL_FALLBACK_ON=limits`). 같은 날 11:46에 Claude 먼저로 바꿨을 때는 Claude가 어떤 이유로든 답하지 못하면 Gemma가 대신했고, 저녁에 Claude가 크레딧이나 한도에 닿았을 때만 Gemma가 대신하도록 좁혔다. 2026-10-19부터 그 전환까지는 반대였다. 무료 모델이 먼저 하고, 무료 쪽이 답하지 못한 요청만 Claude가 하루 100회까지 맡았다. 순서와 규칙은 변수 세 개로 정하므로 코드를 고치지 않고 바꿀 수 있다.
 
 - 상한은 모델별로 센다. 어느 쪽이 먼저든 Claude 호출은 `paid_daily`에 쌓이고 `PAID_DAILY_LIMIT`(3,000, 한국 날짜)로 묶인다. Workers AI 호출은 `ai_daily`에 쌓이고 `GLOBAL_DAILY_LIMIT`(400, UTC 날짜)로 묶인다. 재시도도 1회로 센다. Claude 상한은 2026-10-22 저녁에 400에서 3,000으로 올렸다.
 - 부르기 전에 그 모델의 상한에서 1회를 먼저 잡는다(원자적 증가라 동시 요청이 와도 넘지 않는다). 주 모델(`MODEL_PROVIDER`)을 부르고, 첫 시도가 실패하면 자리가 하나 더 남아 있을 때만 한 번 더 부른다(재시도하지 않는 경우는 아래). 주 모델이 답하지 못했고 아래 "보조 모델을 부르는 때" 표에 해당하면 보조 모델(`MODEL_FALLBACK`)을 1회 부르고, 보조 상한에 자리가 남으면 재시도도 1회 한다.
 - 재시도 규칙(2026-10-22). 다시 불러도 같은 결과가 나올 때는 재시도하지 않는다. 결과 검증은 두 모델이 같다.
   - Claude 429(속도 제한): 재시도하지 않고 바로 보조 모델을 부른다. Claude 자리는 1회만 쓴다. 바로 다시 부르면 거의 또 429라서 자리만 하나 더 쓰기 때문이다(예전에는 재시도해서 2회를 썼다). Workers AI가 먼저이고 Claude가 보조일 때도 Claude 429는 재시도하지 않는다.
   - Claude 크레딧 소진(`credit`, 2026-10-22 저녁): 402(`billing_error`), 또는 메시지에 credit balance·usage limits·spend limit·regain access가 든 400이다. 크레딧이 떨어졌을 때와 Console에서 정한 월 사용 한도에 닿았을 때("…You will regain access on …")가 여기에 든다. 충전하거나 한도를 올릴 때까지 같으므로 재시도하지 않고 바로 보조 모델을 부른다(`fallback: "paid_credit"`). 예전에는 `config`로 보았다.
-  - Claude 거절(`stop_reason: "refusal"`, 2026-10-22 저녁부터): 1회 다시 묻는다. 재시도에는 "앞 답이 거절됐다. 이 사이트는 언어 학습자에게 일상 슬랭과 가벼운 문장을 설명하는 곳이다. 슬랭이나 평범한 말이면 평소처럼 답하고 거친 말은 `caution`에 표시하라. 사람을 향한 혐오·모욕이면 다시 거절해도 된다"는 메모(영어, `worker/providers/anthropic.ts`의 `REFUSAL_FEEDBACK`)를 붙인다. 평범한 슬랭도 거절에 걸릴 때가 있는데, 사이트 설명이 있으면 대개 답하기 때문이다. 소유자 결정: "욕인 경우 거부는 괜찮으나, 욕이나 혐오 표현이 아니면 바로 대처".
+  - Claude 거절(`stop_reason: "refusal"`, 2026-10-22 저녁부터): 1회 다시 묻는다. 재시도에는 "앞 답이 거절됐다. 이 사이트는 언어 학습자에게 일상 슬랭과 가벼운 문장을 설명하는 곳이다. 슬랭이나 평범한 말이면 평소처럼 답하고 거친 말은 `caution`에 표시하라. 사람을 향한 혐오·모욕이면 다시 거절해도 된다"는 메모(영어, `worker/providers/anthropic.ts`의 `REFUSAL_FEEDBACK`)를 붙인다. 평범한 슬랭도 거절에 걸릴 때가 있는데, 사이트 설명이 있으면 대개 답하기 때문이다. 첫 거절은 이유와 상관없이 한 번 다시 묻고, 또 거절하면 욕설·혐오 표현으로 보고 받아들이기로 했다.
     - 재질문에서 답하면 평소처럼 나간다. Claude 호출 2회, 자리 2회다.
     - 재질문에서도 거절하면 최종이다. `422 refused`가 나가고, 화면은 "이 문장은 번역하지 않아요. …"를 보여 준다. `decode` 줄에 `refused: true`가 찍힌다. 두 번 다 요금이 나가므로 그 사람의 일일 제한 1회는 돌려주지 않는다. 지금 설정에서는 Gemma에 넘기지 않는다(`any`면 Gemma가 답한다).
     - 거절이 재시도에서 처음 나오면 최종이 아니다. 첫 시도가 형식이 틀린 답, 잘린 답, 장애였으면 재시도에 거절 메모가 붙지 않았기 때문이다. 이때는 `502 decode_failed`다.
@@ -65,7 +65,7 @@
 - 예전 순서(무료 먼저, Claude 보충)로 되돌리기: `MODEL_PROVIDER=workers-ai`, `MODEL_FALLBACK=anthropic`, `MODEL_FALLBACK_ON=any`, `PAID_DAILY_LIMIT=100`. `any`를 빼면 Workers AI가 장애일 때 Claude가 대신하지 않는다(아래).
 - 번역은 계속하고 Claude 비용만 멈추기: 대시보드(Worker → Settings → Variables and Secrets)에서 `MODEL_PROVIDER`만 `workers-ai`로 바꾼다. 그러면 `MODEL_FALLBACK`(`workers-ai`)이 주 모델과 같아져 보조가 없어지고, Claude를 부르지 않는다. `PAID_DAILY_LIMIT`를 `0`으로 두면 지금은 그 값이 주 모델의 상한이라 새 번역이 모두 멈춘다(`new_decodes_paused`). 대시보드 값은 바로 적용되지만 다음 배포 때 `wrangler.jsonc` 값으로 돌아가므로, 계속 그렇게 두려면 `wrangler.jsonc`도 고친다.
 
-보조 모델을 부르는 때(`MODEL_FALLBACK_ON`, 소유자 결정 2026-10-22 저녁). 지금 값은 `limits`다. Gemma를 부를지는 Claude 차례가 마지막에 어떻게 끝났는지로 정한다.
+보조 모델을 부르는 때(`MODEL_FALLBACK_ON`, 결정 2026-10-22 저녁). 지금 값은 `limits`다. Gemma를 부를지는 Claude 차례가 마지막에 어떻게 끝났는지로 정한다.
 
 | Claude 차례가 끝난 이유 | `limits`(지금) | `any` |
 | --- | --- | --- |
