@@ -5,27 +5,19 @@
 // tokens the production secret rejects, so every new decode would fail with turnstile_failed.
 // Other local builds may use the test key and are only told which one they got.
 
-import { readFileSync } from "node:fs";
+import { loadEnv } from "vite";
 
 const NAME = "PUBLIC_TURNSTILE_SITE_KEY";
 
 /**
  * The key as the Astro build sees it: the environment first, then the .env files Vite reads for
  * a production build (.env.production.local, .env.production, .env.local, .env, in that order).
+ * Vite's own loader reads them, called the way `astro build` has Vite call it (mode "production",
+ * the folder the build runs in, the PUBLIC_ prefix), so a comment after the value, a second
+ * definition, `export` or quotes mean here what they mean for the page.
  */
 function siteKey() {
-  if (process.env[NAME] !== undefined) return process.env[NAME];
-  for (const file of [".env.production.local", ".env.production", ".env.local", ".env"]) {
-    let text;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
-      continue;
-    }
-    const line = text.split(/\r?\n/).find((l) => l.trim().startsWith(`${NAME}=`));
-    if (line !== undefined) return line.slice(line.indexOf("=") + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
-  }
-  return "";
+  return loadEnv("production", process.cwd(), "PUBLIC_")[NAME] ?? "";
 }
 
 const key = siteKey();
