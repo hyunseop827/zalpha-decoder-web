@@ -88,7 +88,6 @@ if (args.score) {
     console.error(`--compare 파일(${args.compare})에 새 결과를 덮어쓰게 돼요. --out으로 다른 파일을 지정하세요.`);
     process.exit(1);
   }
-  await mkdir(dirname(out), { recursive: true });
 
   let samples = allSamples;
   if (args.lang) samples = samples.filter((s) => s.lang === args.lang);
@@ -97,6 +96,20 @@ if (args.score) {
     samples = ["en", "ko"].flatMap((lang) => samples.filter((s) => s.lang === lang).slice(0, n));
   }
   if (args.limit) samples = samples.slice(0, Number(args.limit));
+  // No sentence to send: `--lang jp`, a count of 0, or a count that isn't a number (slice then takes
+  // none). Stop before the --out folder is made; the lines below would report a saved run and 0/0.
+  if (!samples.length) {
+    const given = ["lang", "per-lang", "limit"].filter((k) => args[k]);
+    const show = (keys) => keys.map((k) => `--${k} ${args[k]}`).join(" ");
+    const notNumbers = given.filter((k) => k !== "lang" && Number.isNaN(Number(args[k])));
+    console.error(
+      `고른 문장이 없어서 아무것도 보내지 않았어요${given.length ? ` (${show(given)})` : ""}.\n` +
+        (notNumbers.length ? `${show(notNumbers)}: 숫자가 아니에요.\n` : "") +
+        "--lang은 en 또는 ko, --per-lang(언어마다)과 --limit은 보낼 문장 수를 1 이상의 숫자로 쓰세요.",
+    );
+    process.exit(1);
+  }
+  await mkdir(dirname(out), { recursive: true });
 
   results = [];
   for (const sample of samples) {
