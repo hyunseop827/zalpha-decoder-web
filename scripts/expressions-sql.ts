@@ -1,21 +1,8 @@
 // Owner commands for popular-list expressions (takedown, all-time ranking): the keys and SQL behind
 // scripts/expressions.mjs, kept here so worker/test/block.test.ts runs the same statements against
 // a test D1. Node runs this file with type stripping, so imports name the .ts file.
-// expressionKeyFor copies expressionKey (worker/keys.ts) from when keys.ts still pulled in the
-// prompt .md, which Node can't load; block.test.ts checks the two agree.
-import { DIRECTIONS, type Direction, normalizeInput } from "../worker/text.ts";
-
-/**
- * The same key as expressionKey() in worker/keys.ts: "<direction>:<sha256(normalized term)>",
- * first 16 bytes in hex. Null when the term normalizes to nothing.
- */
-export async function expressionKeyFor(direction: Direction, term: string): Promise<string | null> {
-  const normalized = normalizeInput(term);
-  if (!normalized) return null;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
-  const hex = [...new Uint8Array(digest).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `${direction}:${hex}`;
-}
+import { expressionKey } from "../worker/keys.ts";
+import { DIRECTIONS, type Direction } from "../worker/text.ts";
 
 export interface BlockTarget {
   /** As the owner typed it; stored for a direction nobody had counted it in yet. */
@@ -34,7 +21,7 @@ export async function blockTarget(term: string): Promise<BlockTarget | null> {
   if (!trimmed || [...trimmed].length > MAX_TERM_CHARS) return null;
   const keys = {} as Record<Direction, string>;
   for (const d of DIRECTIONS) {
-    const key = await expressionKeyFor(d, trimmed);
+    const key = await expressionKey(d, trimmed);
     if (!key) return null;
     keys[d] = key;
   }

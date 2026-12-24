@@ -4,7 +4,6 @@ import {
   type BlockTarget,
   blockStatements,
   blockTarget,
-  expressionKeyFor,
   groupBlocked,
   lookupStatements,
   topStatement,
@@ -58,15 +57,16 @@ async function popular() {
 }
 
 describe("block keys", () => {
+  // Written out, not computed: the counts and the blocked expressions are stored under these keys.
   it.each([
-    ["en-ko", "slaps"],
-    ["en-ko", "No Cap!!"],
-    ["en-ko", "it’s giving"],
-    ["en-ko", "low-key"],
-    ["ko-en", "킹받네"],
-    ["ko-en", "ㅋㅋㅋㅋ"],
-  ] as const)("match the Worker's expression key (%s %s)", async (direction, term) => {
-    expect(await expressionKeyFor(direction, term)).toBe(await expressionKey(direction, term));
+    ["en-ko", "slaps", "en-ko:b2e500e55b13d3e22299dba9f823dffc"],
+    ["en-ko", "No Cap!!", "en-ko:0e4084b4cf48eb86a7c18f14fb681e32"],
+    ["en-ko", "it’s giving", "en-ko:9493dba59d4c11a1772f374a2b5f4537"],
+    ["en-ko", "low-key", "en-ko:eb123315447a2abccd43985e4bd64bef"],
+    ["ko-en", "킹받네", "ko-en:d1a27c1f9b6a44da4bcde082dce01600"],
+    ["ko-en", "ㅋㅋㅋㅋ", "ko-en:a9288a9446e0207404e250c6cc8bdf19"],
+  ] as const)("stay the ones already stored (%s %s)", async (direction, term, key) => {
+    expect((await target(term)).keys[direction]).toBe(key);
   });
 
   it("covers both directions", async () => {

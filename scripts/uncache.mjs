@@ -14,10 +14,10 @@
 //
 // The key is worked out in scripts/uncache-key.ts (tested in worker/test/uncache.test.ts).
 
-import { spawnSync } from "node:child_process";
+import { DIRECTIONS } from "../worker/text.ts";
 import { uncacheTarget } from "./uncache-key.ts";
+import { getCached, wrangler } from "./wrangler.mjs";
 
-const DIRECTIONS = ["en-ko", "ko-en"];
 const DIRECTION_NAME = { "en-ko": "영어→한국어", "ko-en": "한국어→영어" };
 const USAGE =
   "사용법: npm run uncache -- '문장' [--direction en-ko|ko-en] [--yes]  (옵션은 -- 뒤에, 문장은 작은따옴표로)\n" +
@@ -66,27 +66,6 @@ if (!sentence.trim()) fail(`지울 문장을 적어 주세요. 예: npm run unca
 const target = await uncacheTarget(sentence, direction);
 if (!target) fail(`'${sentence.trim()}'은(는) 글자 없이 문장부호뿐이라 사이트가 번역하지 않는 입력이에요. 저장된 번역도 없어요.`);
 
-function wrangler(args) {
-  const run = spawnSync("npx", ["wrangler", ...args], { encoding: "utf8" });
-  if (run.status !== 0) {
-    throw new Error(`wrangler ${args.slice(0, 3).join(" ")} failed:\n${(run.stdout + run.stderr).trim().slice(-1500)}`);
-  }
-  return run.stdout;
-}
-
-/** The cached entry as text, or null when there is none. */
-function getCached(key) {
-  let raw;
-  try {
-    raw = wrangler(["kv", "key", "get", key, "--binding", "CACHE", where, "--text"]);
-  } catch (err) {
-    // --remote fails with a 404 for a missing key; --local prints "Value not found".
-    if (/\b404\b|not found/i.test(String(err))) return null;
-    throw err;
-  }
-  return raw.trim() === "Value not found" ? null : raw;
-}
-
 /** A copy-pasteable command: the sentence in single quotes, so zsh doesn't expand ! or $. */
 function hint(d) {
   const script = where === "--local" ? "uncache:local" : "uncache";
@@ -114,7 +93,7 @@ function describe(raw) {
 }
 
 const how = `${DIRECTION_NAME[target.direction]}${target.detected ? ", 사이트처럼 자동으로 고른 방향" : ""}`;
-const raw = getCached(target.cacheKey);
+const raw = getCached(target.cacheKey, where);
 if (raw === null) {
   console.log(`'${target.text}'은(는) 저장된 번역이 없어요. 지운 것도 없어요. (${place}, ${how})`);
   console.log(`찾아본 키: ${target.cacheKey}`);

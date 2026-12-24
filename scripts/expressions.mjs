@@ -12,18 +12,19 @@
 //
 // The SQL lives in scripts/expressions-sql.ts (tested in worker/test/block.test.ts).
 
-import { spawnSync } from "node:child_process";
+import { expressionKey } from "../worker/keys.ts";
+import { DIRECTIONS } from "../worker/text.ts";
 import {
   LIST_BLOCKED,
   MAX_TERM_CHARS,
   blockStatements,
   blockTarget,
-  expressionKeyFor,
   groupBlocked,
   lookupStatements,
   topStatement,
   unblockStatements,
 } from "./expressions-sql.ts";
+import { getCached, wrangler } from "./wrangler.mjs";
 
 const DB = "zalpha-decoder";
 const POPULAR_KEY = "popular.json";
@@ -43,14 +44,6 @@ const where = flags.includes("--local") ? "--local" : "--remote";
 const term = rest.filter((a) => !a.startsWith("--")).join(" ");
 const place = where === "--local" ? "로컬 DB" : "배포된 DB";
 
-function wrangler(args) {
-  const run = spawnSync("npx", ["wrangler", ...args], { encoding: "utf8" });
-  if (run.status !== 0) {
-    throw new Error(`wrangler ${args.slice(0, 3).join(" ")} failed:\n${(run.stdout + run.stderr).trim().slice(-1500)}`);
-  }
-  return run.stdout;
-}
-
 /** Runs the statements in one request and returns each statement's rows. */
 function sql(statements) {
   const out = JSON.parse(wrangler(["d1", "execute", DB, where, "--json", "--command", statements.join(";\n")]));
@@ -67,18 +60,17 @@ function sql(statements) {
 async function dropFromPopular(target) {
   let raw;
   try {
-    raw = wrangler(["kv", "key", "get", POPULAR_KEY, "--binding", "CACHE", where, "--text"]);
+    raw = getCached(POPULAR_KEY, where);
   } catch (err) {
-    // No list built yet: --remote fails with a 404, --local prints "Value not found".
-    if (/\b404\b|not found/i.test(String(err))) return { dropped: 0, legacy: false };
     console.error(String(err).split("\n").slice(0, 3).join("\n"));
     return { dropped: null, legacy: false };
   }
+  if (raw === null) return { dropped: 0, legacy: false }; // no list built yet
   let payload;
   try {
     payload = JSON.parse(raw);
   } catch {
-    return { dropped: 0, legacy: false }; // "Value not found" (--local) or no list yet
+    return { dropped: 0, legacy: false }; // not a list, so nothing on it to drop
   }
   const legacy = !Array.isArray(payload.lists);
   const blocked = new Set(Object.values(target.keys));
@@ -86,7 +78,7 @@ async function dropFromPopular(target) {
   const keep = async (items, direction) => {
     const kept = [];
     for (const item of items ?? []) {
-      if (blocked.has(await expressionKeyFor(item.direction ?? direction, item.text))) dropped++;
+      if (blocked.has(await expressionKey(item.direction ?? direction, item.text))) dropped++;
       else kept.push(item);
     }
     return kept;
@@ -197,7 +189,7 @@ if (command === "block") {
 } else if (command === "top") {
   const [rows] = sql([topStatement(TOP_N)]);
   console.log(`누적 많이 찾은 표현 (${place}, 한 사람은 하루 1번으로 셈, 내린 표현 제외)`);
-  for (const direction of ["en-ko", "ko-en"]) {
+  for (const direction of DIRECTIONS) {
     const list = rows.filter((r) => r.direction === direction);
     console.log(`\n${DIRECTION_NAME[direction]}${list.length ? "" : ": 아직 없어요"}`);
     list.forEach((r, i) => {
