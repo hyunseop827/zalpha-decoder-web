@@ -1,7 +1,7 @@
-// Input normalization (cache/count keys) and direction detection.
+// Input limit, normalization (cache/count keys) and direction detection.
 //
-// The page script imports this file for detectDirection, so what it pulls in runs in visitors'
-// browsers, every module-level constant included. Keep regex lookbehind out of all of it
+// The page script imports this file (detectDirection, MAX_INPUT_CHARS), so what it pulls in runs in
+// visitors' browsers, every module-level constant included. Keep regex lookbehind out of all of it
 // (normalizeInput has some, and is fine only because the page doesn't use it): Safari before 16.4
 // can't parse lookbehind, and the whole page script would stop. `npm run build` fails when one
 // reaches the bundle (scripts/check-page-bundle.mjs).
@@ -9,6 +9,9 @@
 export type Direction = "en-ko" | "ko-en";
 
 export const DIRECTIONS: readonly Direction[] = ["en-ko", "ko-en"];
+
+/** Longest input the API takes, in code points; the page counts and warns with it too. */
+export const MAX_INPUT_CHARS = 200;
 
 /** Language each direction translates into; explanations are written in it too. */
 export const TARGET_LANGUAGE: Record<Direction, "ko" | "en"> = {
@@ -51,6 +54,11 @@ export function normalizeInput(text: string): string {
       .replace(/\s+/g, " ")
       .trim()
   );
+}
+
+/** Looser than the cache key, for matching terms: "it's giving" and "its giving" are the same here. */
+export function compact(text: string): string {
+  return normalizeInput(text).replace(/[\s']+/g, "");
 }
 
 export interface ScriptCounts {

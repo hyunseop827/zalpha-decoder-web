@@ -3,7 +3,7 @@
 // scripts/run-samples.mjs scores each run with it; worker/test/eval-score.test.ts covers the rules.
 // Node runs this file with type stripping, so imports name the .ts file, and nothing past
 // worker/text.ts can be imported (worker/schema.ts pulls in zod, worker/decode.ts the prompt .md).
-import { type Direction, TARGET_LANGUAGE, countScripts, normalizeInput } from "../worker/text.ts";
+import { type Direction, TARGET_LANGUAGE, compact, countScripts } from "../worker/text.ts";
 
 /**
  * What one sentence's reply must (not) do, on top of the rules every reply is held to. A pattern
@@ -161,9 +161,6 @@ export function matchesPattern(text: string, pattern: string): boolean {
     return needle !== "" && hay.includes(needle);
   });
 }
-
-/** The same looser form worker/schema.ts uses to match terms against the source. */
-const compact = (text: string) => normalizeInput(text).replace(/[\s']+/g, "");
 
 /** Rough length that weighs a Hangul syllable like two Latin letters, so en→ko and ko→en compare. */
 function size(text: string): number {

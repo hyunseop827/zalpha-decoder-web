@@ -1,5 +1,5 @@
-// Same detection rule the API uses for direction "auto".
-import { type Direction, detectDirection } from "../../worker/text";
+// The API's own length limit, and the rule it uses for direction "auto".
+import { type Direction, MAX_INPUT_CHARS, detectDirection } from "../../worker/text";
 import { TIMED_OUT, errorMessage, failureCode, isPunctuationOnly, msLeft, raceTimeout } from "./page-rules";
 
 type Style = "formal" | "casual" | "meme";
@@ -33,7 +33,6 @@ const POPULAR_EMPTY = "아직 집계 중이에요. 여러 번 찾은 표현이 �
 const POPULAR_PREVIEW = 5;
 const POPULAR_MORE = { closed: "10위까지 보기", open: "접기" };
 
-const MAX_CHARS = 200;
 const STYLES: Style[] = ["formal", "casual", "meme"];
 
 // Result labels follow the reader's language: en-ko results are read in Korean, ko-en in English.
@@ -77,7 +76,7 @@ const EMPTY_MESSAGES = [
   "빈칸으로는 어렵습니다...",
   "이건 sub3 행동입니다.",
 ];
-const TOO_LONG = "1~200자 사이로 입력해 주세요.";
+const TOO_LONG = `1~${MAX_INPUT_CHARS}자 사이로 입력해 주세요.`;
 // "???" and the like: caught here so it costs no request and no Turnstile token.
 const PUNCTUATION_ONLY = "문장부호만으로는 디코드할 수 없어요. 단어나 이모지를 넣어 주세요.";
 
@@ -148,8 +147,8 @@ autoChip.addEventListener("click", () => {
 
 function renderCounter() {
   const n = [...input.value].length;
-  counter.textContent = `${n}/${MAX_CHARS}`;
-  counter.classList.toggle("is-near", n > MAX_CHARS - 20);
+  counter.textContent = `${n}/${MAX_INPUT_CHARS}`;
+  counter.classList.toggle("is-near", n > MAX_INPUT_CHARS - 20);
 }
 
 input.addEventListener("input", () => {
@@ -376,7 +375,7 @@ async function decode(raw: string) {
     input.focus();
     return;
   }
-  if ([...text].length > MAX_CHARS) {
+  if ([...text].length > MAX_INPUT_CHARS) {
     showMessage(TOO_LONG);
     return;
   }

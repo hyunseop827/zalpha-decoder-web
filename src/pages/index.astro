@@ -1,4 +1,5 @@
 ---
+import { MAX_INPUT_CHARS } from "../../worker/text";
 import Base from "../layouts/Base.astro";
 
 const title = "Zalpha Decoder · 영어 밈·슬랭 ↔ 한국어 번역";
@@ -49,7 +50,7 @@ const styles = [
           id="input"
           name="text"
           rows="3"
-          maxlength="200"
+          maxlength={MAX_INPUT_CHARS}
           placeholder="예: it's giving main character energy"
           enterkeyhint="go"
           autocomplete="off"
@@ -57,7 +58,7 @@ const styles = [
           spellcheck="false"></textarea>
         <div class="composer-foot">
           <span class="hint">Enter로 디코드 · Shift+Enter 줄바꿈</span>
-          <span id="counter" class="counter">0/200</span>
+          <span id="counter" class="counter">0/{MAX_INPUT_CHARS}</span>
         </div>
 
         <button type="submit" id="submit" class="primary">

@@ -18,7 +18,7 @@ astro.config.mjs  사이트 빌드 설정
 package.json      설치 목록과 명령 (dev, check, deploy …)
 ```
 
-한 저장소, 한 `package.json`이다. 사이트(`src/`)와 서버(`worker/`)가 같은 설치를 쓰고, 방향 감지 코드(`worker/text.ts`)는 사이트에서도 그대로 가져다 쓴다. 그래서 이 파일 가운데 화면이 가져가는 코드에는 정규식 lookbehind를 쓰지 않는다. 오래된 아이폰 Safari가 읽지 못해 화면 스크립트 전체가 멈추기 때문이다([CI/CD](OPERATIONS.md#cicd)의 화면 스크립트 검사).
+한 저장소, 한 `package.json`이다. 사이트(`src/`)와 서버(`worker/`)가 같은 설치를 쓰고, 방향 감지 코드와 입력 길이 제한(`worker/text.ts`)은 사이트에서도 그대로 가져다 쓴다. 그래서 이 파일 가운데 화면이 가져가는 코드에는 정규식 lookbehind를 쓰지 않는다. 오래된 아이폰 Safari가 읽지 못해 화면 스크립트 전체가 멈추기 때문이다([CI/CD](OPERATIONS.md#cicd)의 화면 스크립트 검사).
 
 사이트와 API는 하나의 Worker(`zalpha-decoder-web`)가 같은 출처로 내보낸다. `/api/*`만 Worker 코드를 실행하고, 나머지 경로는 Workers Static Assets가 `dist/`에서 바로 응답한다. 정적 요청은 무료이고 Worker 호출로 세지 않는다.
 

@@ -2,6 +2,7 @@
 // Keep this file free of regex lookbehind: it ships in the page bundle, and Safari before 16.4
 // can't parse it (the whole page script would stop).
 import type { ErrorCode } from "../../worker/http";
+import { MAX_INPUT_CHARS } from "../../worker/text";
 
 /** Failures the page names itself: no answer at all, or an answer without a server code it knows. */
 export type PageErrorCode = "network" | "timeout" | "http_429" | "http_4xx" | "http_5xx" | "bad_response";
@@ -15,7 +16,7 @@ export type FailureCode = Exclude<ErrorCode, UnshownServerCode> | PageErrorCode;
 // A new server code in worker/http.ts fails the typecheck here until it has a message.
 export const ERRORS = {
   // The page checks emptiness, length and punctuation itself; this one is for a tab opened before a deploy.
-  invalid_input: "글자를 넣어 1~200자로 입력해 주세요. 문장부호만으로는 디코드할 수 없어요.",
+  invalid_input: `글자를 넣어 1~${MAX_INPUT_CHARS}자로 입력해 주세요. 문장부호만으로는 디코드할 수 없어요.`,
   forbidden_origin: "이 주소에서는 지금 디코드할 수 없어요. 사이트 설정 문제라 다시 시도해도 같아요.",
   turnstile_failed: "자동 요청 확인에 실패했어요. 잠시 후 다시 시도해 주세요.",
   // The per-person limit resets at Korean midnight; the Workers AI cap and quota at 00:00 UTC (09:00 KST).

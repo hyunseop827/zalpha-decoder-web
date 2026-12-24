@@ -163,7 +163,7 @@ push하기 전에 로컬에서 같은 검사를 돌려 볼 수 있다: `npm run 
 
 화면 스크립트 검사(`scripts/check-page-bundle.mjs`, 2026-10-22): `npm run build`의 마지막 단계라서 `npm run check`, `npm run deploy`, Workers Builds가 모두 돌린다. `dist/`의 모든 `.js`·`.mjs`에 정규식 lookbehind(`(?<=`, `(?<!`)가 있으면 빌드를 멈춘다. 이름 붙은 그룹(`(?<name>`)과 lookahead는 괜찮다.
 
-- 이유: 화면 스크립트가 방향 감지 때문에 `worker/text.ts`를 가져오므로, 그 파일의 맨 위 정규식(연락처 패턴 등)이 방문자 브라우저에서 페이지를 열 때마다 만들어진다. iOS 16.4보다 오래된 Safari(iOS 15에 머무는 아이폰 7 이하)는 lookbehind를 읽지 못해서, 번들에 하나만 있어도 화면 스크립트 전체가 멈추고 디코드 버튼이 듣지 않는다. `normalizeInput`에는 lookbehind가 있지만 화면이 가져가지 않아서 괜찮다.
+- 이유: 화면 스크립트가 방향 감지와 입력 길이 제한 때문에 `worker/text.ts`를 가져오므로, 그 파일의 맨 위 정규식(연락처 패턴 등)이 방문자 브라우저에서 페이지를 열 때마다 만들어진다. iOS 16.4보다 오래된 Safari(iOS 15에 머무는 아이폰 7 이하)는 lookbehind를 읽지 못해서, 번들에 하나만 있어도 화면 스크립트 전체가 멈추고 디코드 버튼이 듣지 않는다. `normalizeInput`에는 lookbehind가 있지만 화면이 가져가지 않아서 괜찮다.
 - 통과하면 빌드 로그 끝에 `화면 스크립트 lookbehind 검사: 통과 (N개 파일)`이 찍힌다(지금은 `_astro` 번들과 `theme.js`, 2개).
 - 걸리면 "빌드 중단: 화면 스크립트에 정규식 lookbehind((?<= 또는 (?<!)가 있어요. …"와 함께 파일과 코드 조각을 줄마다 찍는다. `dist/`가 없거나 `dist/_astro`에 화면 스크립트가 없어도 멈춘다(검사할 파일 0개로 통과하지 않게).
 - `worker/text.ts`에 새 정규식을 더할 때 lookbehind가 필요하면, 화면이 쓰지 않는 함수 안에 리터럴로 둔다. 화면 번들에 들어가면 이 검사가 잡는다.

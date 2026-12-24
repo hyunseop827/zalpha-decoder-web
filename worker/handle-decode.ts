@@ -15,10 +15,16 @@ import {
   primaryProvider,
 } from "./providers";
 import type { DecodeResult } from "./schema";
-import { type Direction, DIRECTIONS, detectDirection, looksLikeContactInfo, normalizeInput } from "./text";
+import {
+  type Direction,
+  DIRECTIONS,
+  MAX_INPUT_CHARS,
+  detectDirection,
+  looksLikeContactInfo,
+  normalizeInput,
+} from "./text";
 import { verifyTurnstile } from "./turnstile";
 
-export const MAX_INPUT_CHARS = 200;
 const MAX_BODY_BYTES = 8 * 1024;
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 30;
 const DEFAULT_DAILY_LIMIT = 30;

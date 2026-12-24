@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Direction, TARGET_LANGUAGE, isMostlyLanguage, normalizeInput } from "./text";
+import { type Direction, TARGET_LANGUAGE, compact, isMostlyLanguage } from "./text";
 
 const Rendering = z.object({
   text: z.string().trim().min(1).max(300),
@@ -92,11 +92,6 @@ function filterTerms(terms: ModelOutput["terms"], sourceText: string, lang: "ko"
   // (the model sometimes cites a base form, e.g. "cook" for "cooked" is fine, "cooking" isn't).
   const inSource = usable.filter((t) => source.includes(compact(t.term)));
   return (inSource.length ? inSource : usable).slice(0, MAX_TERMS);
-}
-
-/** Looser than the cache key: "it's giving" and "its giving" are the same term here. */
-function compact(text: string): string {
-  return normalizeInput(text).replace(/[\s']+/g, "");
 }
 
 /** First balanced {...} in the text, ignoring braces inside strings. Tolerates code fences and preambles. */

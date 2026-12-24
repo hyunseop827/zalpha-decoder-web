@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runs after the site build (npm run build). The page script imports worker/text.ts for
-// detectDirection, so everything it pulls in from there runs in visitors' browsers, including the
+// Runs after the site build (npm run build). The page script imports worker/text.ts (detectDirection,
+// MAX_INPUT_CHARS), so everything it pulls in from there runs in visitors' browsers, including the
 // module-level contact patterns, which are built on every page load. Safari before 16.4 (iPhone 7
 // and older stay on iOS 15) can't parse regex lookbehind ("(?<=", "(?<!"): one anywhere in
 // the bundle is a syntax error that stops the whole page script, so the decode button never works.
