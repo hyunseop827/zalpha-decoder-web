@@ -978,7 +978,7 @@ describe("Anthropic first, Workers AI as the backup", () => {
 });
 
 describe("Claude first, Workers AI only for limits (MODEL_FALLBACK_ON limits)", () => {
-  // The production setting since 2026-10-22: Gemma answers only when Claude ran out.
+  // The production setting from 2026-10-22 to 2026-12-24: Gemma answered only when Claude ran out.
   const LIMITS = {
     MODEL_PROVIDER: "anthropic",
     MODEL_FALLBACK: "workers-ai",

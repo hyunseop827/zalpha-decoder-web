@@ -527,7 +527,7 @@ async function loadPopular() {
   }
   const all = data.lists ?? [];
   const lists = all.filter((list) => list.items?.length);
-  // "2026년 10월 인기 단어" (the owner's wording) when both lists are from the same month; early in a month one language
+  // "2026년 10월 인기 단어" when both lists are from the same month; early in a month one language
   // can still show last month's list, so then each list names its own month. With nothing to list
   // yet, the panel still shows (its column would otherwise sit empty on wide screens) with a short
   // line instead, titled with the month the server is counting.

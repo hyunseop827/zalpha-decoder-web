@@ -1,4 +1,4 @@
--- Expressions the owner took off the popular list (`npm run block`, owner decision 2026-10-19).
+-- Expressions the owner took off the popular list (`npm run block`, decided 2026-10-19).
 -- Additive only; nothing from 0001-0004 changes.
 --
 -- Blocking moves the expression_counts row here, totals included, so `npm run unblock` can put it

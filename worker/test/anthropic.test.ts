@@ -60,7 +60,7 @@ describe("AnthropicAdapter", () => {
   it.each([
     [400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."],
     [402, "billing_error", "Payment required"],
-    // The Console's usage (spend) limit: the money ran out too, for the owner's rule.
+    // The Console's usage (spend) limit: the money ran out too, for the "limits" rule.
     [400, "invalid_request_error", "You have reached your specified API usage limits. You will regain access on 2026-11-01 at 00:00 UTC."],
   ])("calls a %i about credit a credit error, not worth a retry", async (status, type, text) => {
     const err = await failure(fakeApi([apiError(status, type, text)]).adapter);

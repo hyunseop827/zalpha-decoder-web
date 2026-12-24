@@ -7,7 +7,7 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 # HMAC key for daily IP hashes and dedupe marks. Production: wrangler secret put IP_HASH_SECRET (random 32+ bytes)
 IP_HASH_SECRET=local-dev-only
 
-# Not needed: local dev uses Workers AI only, like production (owner decision 2026-12-22). Only a
+# Not needed: local dev uses Workers AI only, like production (decided 2026-12-22). Only a
 # paid run asks for it: `wrangler dev --var MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:200`.
 # ANTHROPIC_API_KEY=
 
@@ -21,7 +21,7 @@ DAILY_LIMIT=1000
 # (`npm run samples`: 43 sentences, up to 86 calls with retries) needs
 # `wrangler dev --var GLOBAL_DAILY_LIMIT:100`.
 GLOBAL_DAILY_LIMIT=50
-# Workers AI only, with no backup and no paid calls, like production (owner decision 2026-12-22).
+# Workers AI only, with no backup and no paid calls, like production (decided 2026-12-22).
 # For a model comparison use `--persist-to <fresh dir>` per model.
 MODEL_PROVIDER=workers-ai
 MODEL_FALLBACK=

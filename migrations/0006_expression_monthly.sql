@@ -1,4 +1,4 @@
--- Monthly count per expression (owner decision 2026-10-19: popular list by calendar month and
+-- Monthly count per expression (decided 2026-10-19: popular list by calendar month and
 -- language, counts kept for good). countExpressions bumps it next to expression_counts, once per
 -- person per KST day, so the hourly rebuild reads one row per expression (and only the top of the
 -- rank index) instead of one row per (day, expression). Never deleted, so any past month's list

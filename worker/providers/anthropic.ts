@@ -19,7 +19,7 @@ const RETRYABLE_4XX = new Set([408, 409]);
 /**
  * A 400 that means the account can't spend: no credit left, or the usage (spend) limit set in the
  * Console is reached ("You have reached your specified API usage limits. You will regain access on
- * ..."). Both are "the money ran out" for the owner's rule, so the backup answers.
+ * ..."). Both are "the money ran out" for the "limits" rule, so the backup answers.
  */
 const OUT_OF_MONEY = /credit balance|usage limits?|spend(?:ing)? limit|regain access/i;
 
@@ -32,7 +32,7 @@ const CUT_OFF_FEEDBACK =
 
 /**
  * The retry's note after a refusal: everyday slang sometimes trips the refusal, and the context
- * usually settles it. Hateful or abusive text may still be declined, which the owner accepts
+ * usually settles it. Hateful or abusive text may still be declined, which is accepted
  * (2026-10-22); the second refusal is final.
  */
 const REFUSAL_FEEDBACK =
@@ -100,7 +100,7 @@ function usageOf(usage: Anthropic.Usage): ModelUsage {
 
 /**
  * 429 → rate_limited, not retried: a second call right away almost surely gets another 429 and
- * uses a second paid slot, so the backup answers instead (owner decision 2026-10-22). No credit
+ * uses a second paid slot, so the backup answers instead (decided 2026-10-22). No credit
  * or the Console's usage limit reached (402 billing_error, or a 400 saying so) → credit, not
  * retried, and the backup answers. Another 4xx (bad key 401, no permission or blocked region 403, unknown model
  * 404) → config: every call fails the same way until the deployment is fixed, so runDecode

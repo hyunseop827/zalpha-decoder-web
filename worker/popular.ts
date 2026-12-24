@@ -100,8 +100,8 @@ export async function logUsage(env: Env, now: Date): Promise<void> {
  * Deletes rows whose time is up: per-person limit and dedupe rows from finished KST days,
  * ai_daily past 7 days, paid_daily past 90 days. expression_daily is no longer touched: nothing
  * reads or writes it since 0006, and the next migration drops it (FOLLOW-UP). Expression
- * counts, all-time (expression_counts) and monthly (expression_monthly), are kept for good (owner
- * decision 2026-10-19, replacing "delete after 90 days unseen"), and so are blocks. Each statement runs on its own
+ * counts, all-time (expression_counts) and monthly (expression_monthly), are kept for good (decided
+ * 2026-10-19, replacing "delete after 90 days unseen"), and so are blocks. Each statement runs on its own
  * (not one batch, which is a single transaction) so one failure doesn't stop the rest.
  */
 export async function cleanupExpired(env: Env, now: Date): Promise<void> {
@@ -152,7 +152,7 @@ async function topOfMonth(env: Env, direction: Direction, month: string) {
 }
 
 /**
- * This KST month's top 10 per language → KV popular.json (owner decision 2026-10-19). A language
+ * This KST month's top 10 per language → KV popular.json (decided 2026-10-19). A language
  * with no entry yet this month (early on the 1st) shows last month's list, labeled with its month.
  * Monthly counts are kept for good, so a past month's list can be rebuilt the same way.
  */

@@ -49,7 +49,7 @@
 
   "vars": {
     // Primary model: "workers-ai" (WORKERS_AI_MODEL, free allocation) or "anthropic" (ANTHROPIC_MODEL,
-    // needs the ANTHROPIC_API_KEY secret). Owner decision 2026-12-22: Workers AI only, no paid calls.
+    // needs the ANTHROPIC_API_KEY secret). Decided 2026-12-22: Workers AI only, no paid calls.
     // (It was "anthropic" from 2026-10-22.)
     "MODEL_PROVIDER": "workers-ai",
     "WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
@@ -60,11 +60,11 @@
     // decodes (cache hits are still served).
     "DAILY_LIMIT": "30",
     // Backup model: the other provider, asked once (+1 retry) when the primary can't answer. "" turns it off.
-    // Owner decision 2026-12-22: no backup, so nothing calls Anthropic. (It was "workers-ai" from 2026-10-22.)
+    // Decided 2026-12-22: no backup, so nothing calls Anthropic. (It was "workers-ai" from 2026-10-22.)
     "MODEL_FALLBACK": "",
     // When the backup is asked: "limits" = only when the primary's cap, quota or credit ran out or
     // it hit the provider's rate limit (429); "any" = for any failure. No effect while there is no
-    // backup. ("limits" is the owner decision of 2026-10-22 for Anthropic first.)
+    // backup. ("limits" is the 2026-10-22 decision for Anthropic first.)
     "MODEL_FALLBACK_ON": "limits",
     // Workers AI calls per UTC day across everyone, retries included. Sized for the free allocation
     // (it resets at 00:00 UTC) but not always inside it: with prompt v6 the allocation can end as
@@ -73,7 +73,7 @@
     // primary's cap it pauses all new decodes.
     "GLOBAL_DAILY_LIMIT": "400",
     // Anthropic calls per Korean day across everyone, retries included. "0" stops Anthropic calls.
-    // Owner decision 2026-12-22: "0", a second lock next to MODEL_FALLBACK "". Never "0" while
+    // Decided 2026-12-22: "0", a second lock next to MODEL_FALLBACK "". Never "0" while
     // MODEL_PROVIDER is "anthropic": as the primary's cap it pauses all new decodes. (It was "3000"
     // from 2026-10-22, at most ~$1.2-3 a day with Haiku 5.5; the cost and free-plan budget behind
     // that number are in docs/MODELS.md.)

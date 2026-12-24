@@ -13,10 +13,10 @@
 //
 // Every new sentence is a model call. With the local default (.dev.vars.example:
 // MODEL_PROVIDER=workers-ai) it draws on the account's free Workers AI allocation, the one the live
-// site uses: one run takes about a tenth of a day's allocation, so tell the owner first. The local
+// site uses: one run takes about a tenth of a day's allocation. The local
 // cap is GLOBAL_DAILY_LIMIT=50 calls a UTC day, so a full run (43 sentences, up to 86 calls with
 // retries) needs `wrangler dev --var GLOBAL_DAILY_LIMIT:100`. A billed Claude run (~$0.02 with
-// Haiku 5.5; ask the owner first) needs ANTHROPIC_API_KEY in .dev.vars and `wrangler dev --var
+// Haiku 5.5) needs ANTHROPIC_API_KEY in .dev.vars and `wrangler dev --var
 // MODEL_PROVIDER:anthropic --var PAID_DAILY_LIMIT:200`. Results are cached under the prompt
 // version, so after changing the prompt, bump PROMPT_VERSION (worker/prompt-version.ts) or a run
 // just reads the old replies back (x-cache HIT). Comparing models needs a fresh local store per

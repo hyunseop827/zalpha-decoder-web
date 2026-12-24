@@ -88,8 +88,8 @@ type BackupSkipped = "off" | "not_limit" | "no_key" | "limit_0" | "daily_cap";
 
 /**
  * MODEL_FALLBACK_ON: "limits" asks the backup only when the primary ran out (its cap, quota or
- * credit) or hit the provider's rate limit (owner decision 2026-10-22: "Claude 고정, 크레딧이나
- * 한도가 다 차면 Gemma"). Anything else, including empty, means "any": the backup answers whenever
+ * credit) or hit the provider's rate limit (decided 2026-10-22: Claude first, Gemma only when the
+ * credit or a limit runs out). Anything else, including empty, means "any": the backup answers whenever
  * the primary couldn't.
  */
 const isLimit = (kind?: FailureKind) => kind === "daily_cap" || kind === "quota" || kind === "credit" || kind === "rate_limited";
@@ -257,7 +257,7 @@ export async function handleDecode(
 
   // 4. Models. The primary (MODEL_PROVIDER) first. If it can't answer, the backup (MODEL_FALLBACK)
   //    gets one call (+1 retry) under its own cap: with MODEL_FALLBACK_ON "limits" only when the
-  //    primary's cap, quota or credit ran out or it hit a 429, otherwise for any failure. Owner
+  //    primary's cap, quota or credit ran out or it hit a 429, otherwise for any failure. The
   //    decisions: Workers AI first with a paid overflow (2026-10-19), then Anthropic first with the
   //    free model as the backup (2026-10-22), used only for limits (later on 2026-10-22), then
   //    Workers AI alone, with no backup and no paid calls (2026-12-22, values in wrangler.jsonc).
@@ -375,8 +375,8 @@ export async function handleDecode(
     if (failed === "unavailable" || failed === "config" || failed === "credit") {
       return error("model_unavailable", "The model can't be reached right now, try again later", 503);
     }
-    // Declined twice, the second time with the site's context: final (the owner accepts that
-    // hateful or abusive text isn't translated).
+    // Declined twice, the second time with the site's context: final (accepted
+    // 2026-10-22: hateful or abusive text may stay untranslated).
     if (refused) return error("refused", "The model declined to translate this text", 422);
     return error("decode_failed", "Could not decode this text", 502);
   }
@@ -390,7 +390,7 @@ export async function handleDecode(
     model: adapter.model,
     created_at: now.toISOString(),
   };
-  // Contact-like input (phone numbers, emails, handles) is shown but never stored (owner decision
+  // Contact-like input (phone numbers, emails, handles) is shown but never stored (decided
   // 2026-10-19); countExpressions skips it too. An answer from the free backup (Anthropic first,
   // Claude couldn't answer) isn't stored either: the same sentence gets Claude again once it is
   // back, and it saves KV writes. The KV free plan allows 1,000 writes per UTC day (about 976
