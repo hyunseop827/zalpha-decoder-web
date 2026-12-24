@@ -55,3 +55,7 @@ npm run check                    # 타입 검사 → 테스트 → 사이트 빌
 ## 글꼴
 
 화면 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)다. SIL Open Font License 1.1로 배포되는 글꼴이고, 빌드할 때 `pretendard` 패키지에서 가져온다.
+
+## 라이선스
+
+비상업 라이선스다. 무료로 쓰고 고치고 나눌 수 있다. 나눌 때는 라이선스와 저작권 표시를 함께 두어야 하고, 상업적으로 이용하려면 허락이 필요하다. 자세한 내용은 [LICENSE](LICENSE)에 있다.
